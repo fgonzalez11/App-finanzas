@@ -263,15 +263,20 @@ PC. **No hacerlas sin hablarlo antes con él.**
    descarta cualquier campo vacío, así que en Editar movimiento no se puede
    sacarle la persona a un gasto: el cambio se ignora. Hay que aceptar el vacío
    para `persona`.
-3. **Gastos cargados desde la app que quedan asignados a Bastian solos.** Sospecha:
-   `opAgregar_` (`06_Api.gs`) completa la persona cuando algún valor de la
-   columna TipoAsociado de la hoja Personas coincide con el tipo de la categoría.
-   Primero hay que mirar la hoja Personas (columna TipoAsociado en la fila de
-   Bastian, Noe y Nikin); si Bastian tiene un tipo cargado, alcanza con vaciarlo.
-   Telegram no lo hace y no se entendió por qué. Después, limpiar los movimientos
-   ya cargados mal.
-
 ### Hechos
+
+- **Reintegros en categorías de gasto (2026-12-02).** Cargar con el chip Ingreso en
+  una categoría de un tipo de gasto (ej. la devolución de un gasto compartido de
+  Vacaciones) lo guardaba negativo: `aplicarSigno_` (`03_Datos.gs`) ignoraba el signo
+  explícito en tipos de naturaleza Gasto. Ahora manda el signo explícito: queda
+  positivo en su categoría y resta del gasto del mes. No suma a "ingresos", que sale
+  de la naturaleza del tipo. Ojo: en Telegram, "devolución"/"reintegro" también guarda
+  positivo en categorías de gasto. Cubierto en `test/test_backend.js`.
+
+- **Gastos de la app asignados a Bastian solos (2026-12-02).** Era lo sospechado:
+  `opAgregar_` completa la persona si TipoAsociado de la hoja Personas coincide con
+  el tipo de la categoría, y Bastian tenía un tipo cargado. Fa lo vació y limpió a
+  mano la Persona de los movimientos mal cargados.
 
 - **Filtrar y buscar en la app (2026-08-24).** "Últimos" trae los últimos 80
   movimientos para que abrir la app sea rápido, pero un buscador sobre eso mentía
@@ -344,6 +349,6 @@ preguntarse si tiene plata adentro.
 
 ## Estado
 
-- Backend: `13 · repartir una categoría en varias`
+- Backend: `14 · reintegros positivos en categorías de gasto`
 - App: `21 · Detalle a todo el ancho y 9 categorías`
 - Movimientos en la planilla: ~1030
