@@ -109,8 +109,10 @@ chequear('un gasto se guarda negativo', aplicarSigno_(1000, '02. Pagos esenciale
 chequear('un cobro se guarda positivo', aplicarSigno_(1000, '01. Cobros', tipos, 1) === 1000);
 chequear('prestar plata sale negativo', aplicarSigno_(1000, '05. Préstamos', tipos, -1) === -1000);
 chequear('que te devuelvan entra positivo', aplicarSigno_(1000, '05. Préstamos', tipos, 1) === 1000);
-chequear('el signo del gasto no depende de lo que mande el usuario',
-  aplicarSigno_(1000, '02. Pagos esenciales', tipos, 1) === -1000);
+chequear('un reintegro marcado como ingreso en un tipo de gasto entra positivo',
+  aplicarSigno_(1000, '03. Pagos secundarios', tipos, 1) === 1000);
+chequear('sin marcar ingreso, el gasto sigue negativo',
+  aplicarSigno_(1000, '03. Pagos secundarios', tipos, -1) === -1000);
 
 // ---------------------------------------------------------------- alta
 console.log('\n=== ALTA / EDICIÓN / BAJA ===');

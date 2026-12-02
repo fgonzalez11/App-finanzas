@@ -127,7 +127,9 @@ function aplicarSigno_(importe, tipo, tipos, signoExplicito) {
   var abs = Math.abs(Number(importe));
   if (!t) return -abs;
   if (t.naturaleza === 'Ingreso') return abs;
-  if (t.naturaleza === 'Gasto') return -abs;
+  // En un tipo de gasto el signo explícito manda: un reintegro de un gasto compartido
+  // (ej. vacaciones) se anota positivo en su categoría y resta del gasto del mes.
+  if (t.naturaleza === 'Gasto') return signoExplicito > 0 ? abs : -abs;
   return signoExplicito < 0 ? -abs : (signoExplicito > 0 ? abs : -abs);
 }
 
