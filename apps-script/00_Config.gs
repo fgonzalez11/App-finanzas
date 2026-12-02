@@ -23,7 +23,7 @@
  * apuntando a la vieja). Lo que hay que hacer es
  * "Gestionar implementaciones → ✏️ → Versión: Nueva".
  */
-var VERSION = '13 · repartir una categoría en varias';
+var VERSION = '14 · reintegros positivos en categorías de gasto';
 
 var HOJA_MOVIMIENTOS  = 'Movimientos';
 var HOJA_CATEGORIAS   = 'Categorias';
