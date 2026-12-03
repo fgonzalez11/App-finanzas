@@ -72,6 +72,8 @@ function esUpdateDeTelegram_(c) {
 function doPost(e) {
   var cuerpo = {};
   try { cuerpo = JSON.parse(e.postData.contents); } catch (err) { cuerpo = {}; }
+  // El atajo de iPhone manda un formulario (clave=valor), no JSON.
+  if (!cuerpo.op && e.parameter && e.parameter.op) cuerpo = e.parameter;
 
   if (esUpdateDeTelegram_(cuerpo)) {
     if (!updateYaProcesado_(cuerpo.update_id)) {
@@ -94,6 +96,7 @@ function doPost(e) {
   try {
     if (cuerpo.op === 'importar') return json_(opImportar_(cuerpo));
     if (cuerpo.op === 'agregar') return json_(opAgregar_(cuerpo));
+    if (cuerpo.op === 'atajo') return json_(opAtajo_(cuerpo));
     if (cuerpo.op === 'sugerir') return json_(opSugerir_(cuerpo));
     if (cuerpo.op === 'nuevaCategoria') return json_(opNuevaCategoria_(cuerpo));
     if (cuerpo.op === 'unificar') return json_(unificarCategorias_(cuerpo.origen, cuerpo.destino));
@@ -125,6 +128,7 @@ function doGet(e) {
       case 'listar':  return json_({ ok: true, movimientos: listarMovimientos_(Number(p.limite) || 60) }, cb);
       case 'resumen': return json_({ ok: true, resumen: resumenMes_(), serie: serieMensual_(12) }, cb);
       case 'agregar': return json_(opAgregar_(p), cb);
+      case 'atajo':   return json_(opAtajo_(p), cb);
       case 'editar':  return json_({ ok: actualizarMovimiento_(p.id, camposDe_(p)) }, cb);
       case 'borrar':  return json_({ ok: borrarMovimiento_(p.id) }, cb);
       case 'interpretar': {
@@ -238,6 +242,98 @@ function opAgregar_(p) {
     },
     resumen: resumenMes_()
   };
+}
+
+/**
+ * La categoría que le pusiste la última vez a un comercio con el mismo nombre.
+ * Así el atajo aprende solo: corregís "Shell" una vez en Últimos o desde el bot
+ * y la próxima compra ahí ya entra bien. Las palabras clave del catálogo no
+ * alcanzan: el nombre que manda el banco ("Merpago*veintiseissas") no dice nada.
+ *
+ * Ignora "Otros" como lección: si el último fue Otros es que nadie lo clasificó
+ * todavía, y no hay que repetir ese descarte. Y no asume el orden de las filas
+ * (trampa 3): se queda con la de fecha más nueva.
+ */
+function categoriaAprendida_(comercio) {
+  var clave = paraBuscar_(comercio);
+  if (!clave) return '';
+  var h = hojaMov_();
+  var n = h.getLastRow() - 1;
+  if (n < 1) return '';
+  var DESDE = COL.FECHA, ANCHO = COL.DETALLE - COL.FECHA + 1, o = DESDE - 1;
+  var mejor = '', mejorFecha = 0;
+  h.getRange(2, DESDE, n, ANCHO).getValues().forEach(function (f) {
+    var cat = String(f[COL.CATEGORIA - 1 - o] || '');
+    if (!cat || cat === CATEGORIA_OTROS) return;
+    if (paraBuscar_(f[COL.DETALLE - 1 - o]) !== clave) return;
+    var fe = f[COL.FECHA - 1 - o];
+    var t = (fe instanceof Date) ? fe.getTime() : 0;
+    if (t >= mejorFecha) { mejorFecha = t; mejor = cat; }
+  });
+  return mejor;
+}
+
+/**
+ * Un pago con tarjeta en Apple Pay llega acá desde el atajo del iPhone, con lo
+ * que entrega Wallet: comercio, cantidad y tarjeta. Se guarda solo y te avisa
+ * por Telegram con los botones de siempre para corregir la categoría o borrarlo.
+ *
+ * Todo lo que llega es texto del teléfono, así que el monto se lee con el mismo
+ * parser que el bot ("53400", "53.400,00", "$ 53.400,00" o "ARS 53.400,00").
+ *
+ * Contra el doble disparo (Wallet a veces dispara dos veces el mismo pago): el
+ * mismo comercio con el mismo importe dentro de 60 segundos se toma como repetido.
+ * Es una ventana corta a propósito: dos cafés iguales seguidos en una misma
+ * barra no deberían perderse, y un repetido se borra en dos toques.
+ */
+function opAtajo_(p) {
+  var comercio = String(p.comercio || '').replace(/\s+/g, ' ').trim();
+  var ex = extraerMonto_(String(p.cantidad || p.monto || ''));
+  if (!ex || !(ex.monto > 0)) {
+    return { ok: false, error: 'no pude leer el monto: "' + String(p.cantidad || p.monto || '') + '"' };
+  }
+
+  var cats = leerCategorias_(), tipos = leerTipos_();
+  // El atajo manual (efectivo, Mercado Pago) elige la categoría él mismo; el de
+  // Wallet no, y ahí se adivina por el comercio. Una categoría que no existe se ignora.
+  var elegida = '';
+  cats.forEach(function (c) { if (p.categoria && paraBuscar_(c.nombre) === paraBuscar_(p.categoria)) elegida = c.nombre; });
+  var categoria = elegida || categoriaAprendida_(comercio) || categorizar_(comercio, cats) || CATEGORIA_OTROS;
+  var tipo = tipoDeCategoria_(categoria, cats);
+  var moneda = ex.moneda || MONEDA_DEFAULT;
+  var tarjeta = normalizar_(p.tarjeta || '');
+  var medio = String(p.medio || '').trim() ||
+    (/credit/.test(tarjeta) ? 'Crédito' : (/debit/.test(tarjeta) ? 'Débito' : ''));
+  var importe = aplicarSigno_(ex.monto, tipo, tipos, -1);
+  var fecha = new Date();
+
+  // falla ABIERTO: si el caché no anda, se carga igual
+  try {
+    var cache = CacheService.getScriptCache();
+    var clave = 'atajo_' + hashMov_(fecha, importe, comercio + '|' + categoria);
+    if (cache.get(clave)) return { ok: true, repetido: true };
+    cache.put(clave, '1', 60);
+  } catch (e) { Logger.log('dedupe atajo: ' + e); }
+
+  var res = agregarMovimiento_({
+    fecha: fecha, tipo: tipo, categoria: categoria, importe: importe, moneda: moneda,
+    detalle: comercio, medio: medio, origen: 'atajo'
+  });
+
+  // El aviso nunca puede tirar abajo la carga: el gasto ya está guardado.
+  try {
+    var esc = function (s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var texto = '💳 ' + textoConfirmacion_({
+      tipo: tipo, categoria: categoria, importe: importe, moneda: moneda, persona: '',
+      detalle: esc(comercio), medio: medio, fecha: Utilities.formatDate(fecha, ZONA, 'yyyy-MM-dd')
+    }, cats, tipos);
+    getProp_('TELEGRAM_CHAT_IDS').split(',').forEach(function (chat) {
+      chat = chat.trim();
+      if (chat) tgEnviar_(chat, texto, tecladoConfirmacion_(res.id));
+    });
+  } catch (e) { Logger.log('aviso atajo: ' + e); }
+
+  return { ok: true, id: res.id, categoria: categoria, importe: importe };
 }
 
 /**
