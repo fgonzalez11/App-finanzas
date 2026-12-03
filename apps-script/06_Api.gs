@@ -294,18 +294,23 @@ function opAtajo_(p) {
   }
 
   var cats = leerCategorias_(), tipos = leerTipos_();
-  var categoria = categoriaAprendida_(comercio) || categorizar_(comercio, cats) || CATEGORIA_OTROS;
+  // El atajo manual (efectivo, Mercado Pago) elige la categoría él mismo; el de
+  // Wallet no, y ahí se adivina por el comercio. Una categoría que no existe se ignora.
+  var elegida = '';
+  cats.forEach(function (c) { if (p.categoria && paraBuscar_(c.nombre) === paraBuscar_(p.categoria)) elegida = c.nombre; });
+  var categoria = elegida || categoriaAprendida_(comercio) || categorizar_(comercio, cats) || CATEGORIA_OTROS;
   var tipo = tipoDeCategoria_(categoria, cats);
   var moneda = ex.moneda || MONEDA_DEFAULT;
   var tarjeta = normalizar_(p.tarjeta || '');
-  var medio = /credit/.test(tarjeta) ? 'Crédito' : (/debit/.test(tarjeta) ? 'Débito' : '');
+  var medio = String(p.medio || '').trim() ||
+    (/credit/.test(tarjeta) ? 'Crédito' : (/debit/.test(tarjeta) ? 'Débito' : ''));
   var importe = aplicarSigno_(ex.monto, tipo, tipos, -1);
   var fecha = new Date();
 
   // falla ABIERTO: si el caché no anda, se carga igual
   try {
     var cache = CacheService.getScriptCache();
-    var clave = 'atajo_' + hashMov_(fecha, importe, comercio);
+    var clave = 'atajo_' + hashMov_(fecha, importe, comercio + '|' + categoria);
     if (cache.get(clave)) return { ok: true, repetido: true };
     cache.put(clave, '1', 60);
   } catch (e) { Logger.log('dedupe atajo: ' + e); }

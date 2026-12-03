@@ -220,6 +220,19 @@ actualizarMovimiento_(r.id, { categoria: 'Supermercados' });
 r = atajo({ comercio: 'zzqx   aprendiz', cantidad: '2000' });
 chequear('la próxima compra ahí usa la categoría que corregiste', ultimo().categoria === 'Supermercados', ultimo().categoria);
 
+// atajo manual: efectivo o Mercado Pago, con la categoría elegida a mano y sin comercio
+r = atajo({ categoria: 'nafta', cantidad: '5000', medio: 'Efectivo' });
+u = ultimo();
+chequear('el atajo manual usa la categoría elegida y el medio que manda',
+  r.ok && u.categoria === 'Nafta' && u.medio === 'Efectivo' && u.importe === -5000,
+  JSON.stringify([u.categoria, u.medio, u.importe]));
+r = atajo({ categoria: 'No existe', comercio: 'Zzqy Mercado', cantidad: '800', medio: 'Mercado Pago' });
+chequear('una categoría inexistente se ignora y no rompe', r.ok && ultimo().categoria === 'Otros' && ultimo().medio === 'Mercado Pago',
+  ultimo().categoria);
+f0 = filas();
+r = atajo({ categoria: 'Nafta', cantidad: '5000', medio: 'Efectivo' });
+chequear('dos veces lo mismo seguidas también se frena', r.repetido === true && filas() === f0);
+
 // si Telegram falla, el gasto igual queda guardado
 global.UrlFetchApp.fetch = () => { throw new Error('sin red'); };
 f0 = filas();
