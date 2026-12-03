@@ -187,6 +187,31 @@ const ARRASTRAR = ({ sel, hasta }) => {
   }, marca);
   chequear('reintentar el mismo id tampoco agrega otra', copias2 === 1, copias2 + ' copias');
 
+  /* Aviso de gasto repetido: nació de cargar algo sin saber si ya estaba
+   * cargado ese mes (o proyectado como cuota). Avisa pero NO bloquea. */
+  console.log('\n=== AVISO DE GASTO REPETIDO EN EL MES ===');
+  const cargarDesdeApp = (monto, categoria) => p.evaluate(async ([m, c]) => {
+    await historialParaPendientes();          // el historial ya viene precargado en la app real
+    ST.monto = String(m); ST.fecha = hoyISO(); ST.moneda = 'ARS'; ST.ingreso = false;
+    guardar(c);
+    await new Promise(r => setTimeout(r, 1500));
+    return document.getElementById('toastTxt').textContent;
+  }, [monto, categoria]);
+
+  const t1 = await cargarDesdeApp(7771, 'Nafta');
+  chequear('la primera carga no avisa nada', /7\.771/.test(t1) && !/Ya había/.test(t1), t1);
+  const t2 = await cargarDesdeApp(7771, 'Nafta');
+  chequear('misma categoría e importe en el mes: avisa', /Ya había.*Nafta este mes/.test(t2), t2);
+  const t3 = await cargarDesdeApp(7772, 'Nafta');
+  chequear('otro importe no avisa', !/Ya había/.test(t3), t3);
+  const t4 = await cargarDesdeApp(7771, 'Luz');
+  chequear('otra categoría no avisa', !/Ya había/.test(t4), t4);
+  const quedaron = await p.evaluate(async () => {
+    const r = await api({ op: 'listar', limite: 500 });
+    return r.movimientos.filter(m => m.categoria === 'Nafta' && Math.abs(m.importe) === 7771).length;
+  });
+  chequear('avisa pero guarda igual (no bloquea)', quedaron === 2, quedaron + ' filas');
+
   console.log('\n=== LA PANTALLA MES MUESTRA EL DISPONIBLE ===');
   await p.click('.tab[data-p="ultimos"]');
   await p.waitForTimeout(300);

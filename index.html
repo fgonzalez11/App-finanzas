@@ -712,7 +712,7 @@ var store = {
 /* Versión de la app. La subo cada vez que te paso un index.html nuevo y se ve
    abajo de todo en "Más". Si no coincide con la que te dije, lo que está
    corriendo en el teléfono es la copia vieja, no el archivo que subiste. */
-var APP_VER = '21 · Detalle a todo el ancho y 9 categorías';
+var APP_VER = '22 · Aviso de gasto repetido en el mes';
 
 var CFG = { url: store.get('g.url')||'', key: store.get('g.key')||'' };
 function guardarCfg(url,key){
@@ -1061,23 +1061,33 @@ function guardar(categoria){
           medio:ST.medio, esIngreso:ingreso, origen:'web' };
   var etiqueta=(ingreso?'+':'')+fmt(monto,ST.moneda)+' · '+categoria;
   var monedaUsada=ST.moneda;     // limpiarCarga() la deja en pesos; guardo la que era
+  // Se mira ANTES de guardar, si no el movimiento nuevo se encontraría a sí mismo.
+  var previo=repetidoEnElMes(categoria, monto, ST.moneda, ST.fecha, ingreso);
+  var aviso=previo ? 'Ya había '+fmt(monto,ST.moneda)+' en '+esc(categoria)+
+    ' este mes'+(previo.fecha>hoyISO()?' (previsto el '+previo.fecha.slice(8)+'/'+previo.fecha.slice(5,7)+')':'') : '';
   limpiarCarga();
   if(navigator.vibrate) navigator.vibrate(16);
-  enviarMovimiento(m, etiqueta, null, !ingreso && monedaUsada==='ARS');
+  enviarMovimiento(m, etiqueta, null, !ingreso && monedaUsada==='ARS', aviso);
 }
 /* El envío con su red de seguridad (cola offline + Deshacer), común a la carga
    normal y a los pendientes del mes. 'despues' corre aparte del then: si
    fallara algo ahí no debe caer en el catch, que re-encolaría un movimiento que
    ya se guardó. */
-function enviarMovimiento(m, etiqueta, despues, atajable){
+function enviarMovimiento(m, etiqueta, despues, atajable, aviso){
   api(m).then(function(r){
     if(!r||!r.ok) throw new Error((r&&r.error)||'no se guardó');
     ST.resumen=r.resumen;
-    HISTO.datos=null;                       // el historial cambió
-    toast('✅ '+esc(etiqueta),'Deshacer',function(){ borrar(r.id); if(despues) despues(); },
+    // Sumo el movimiento al historial en memoria en vez de tirarlo: si lo tirara,
+    // la próxima carga no tendría con qué comparar hasta volver a bajarlo.
+    if(HISTO.datos && r.id && !r.repetido) HISTO.datos.unshift({ id:r.id, fecha:m.fecha,
+      categoria:m.categoria, importe:(m.esIngreso?1:-1)*m.monto, moneda:m.moneda,
+      detalle:m.detalle, medio:m.medio });
+    toast('✅ '+esc(etiqueta)+(aviso?'<br>⚠️ '+aviso:''),'Deshacer',
+      function(){ borrar(r.id); if(despues) despues(); },
       atajable?'★ Atajo':null, atajable?function(){
         agregarAtajo({ categoria:m.categoria, detalle:m.detalle, monto:m.monto, medio:m.medio });
       }:null);
+    if(aviso){ clearTimeout(toastT); toastT=setTimeout(ocultarToast, 9000); }   // da tiempo a leerlo
     if(despues) setTimeout(despues,0);
   }).catch(function(){
     encolar(m);
@@ -1170,6 +1180,21 @@ function ultimosDe(categoria){
   });
   return out;
 }
+/* ¿Ya hay en el mes de ESA fecha un movimiento de la misma categoría, el mismo
+   importe y el mismo sentido (gasto o ingreso)? Cuenta también lo que está
+   proyectado (cuotas con fecha puesta más adelante en el mes): ese es justo el
+   caso de cargar a mano algo que ya estaba. Falla ABIERTO: si el historial
+   todavía no llegó (sin señal, recién abierta) no avisa y se guarda igual. */
+function repetidoEnElMes(categoria, monto, moneda, fecha, ingreso){
+  var mes=String(fecha||'').slice(0,7), cts=Math.round(monto*100);
+  var hallado=null;
+  (HISTO.datos||[]).forEach(function(m){
+    if(hallado || m.categoria!==categoria || String(m.fecha).slice(0,7)!==mes) return;
+    if((m.moneda||'ARS')!==(moneda||'ARS') || (m.importe>0)!==!!ingreso) return;
+    if(Math.round(Math.abs(m.importe)*100)===cts) hallado=m;
+  });
+  return hallado;
+}
 window.tocarPendiente=function(k){
   var it=((ST.resumen||{}).faltaCargar||{items:[]}).items[k];
   if(!it) return;
@@ -1206,7 +1231,10 @@ function limpiarCarga(){
   pintarMonto(); pintarChips();
 }
 function borrar(id){
-  api({op:'borrar',id:id}).then(function(){ toast('Borrado'); cargarLista(true); });
+  api({op:'borrar',id:id}).then(function(){
+    toast('Borrado'); cargarLista(true);
+    HISTO.datos=null; historialParaPendientes().catch(function(){});   // que el aviso no compare con algo borrado
+  });
 }
 
 /* ===================== cola offline =================================== */
@@ -1475,7 +1503,10 @@ window.guardarEdicion=function(id){
     medio:document.getElementById('eMed').value,
     fecha:document.getElementById('eFec').value };
   cerrarSheet();
-  api(c).then(function(){ toast('Actualizado'); cargarLista(true); });
+  api(c).then(function(){
+    toast('Actualizado'); cargarLista(true);
+    HISTO.datos=null; historialParaPendientes().catch(function(){});
+  });
 };
 window.borrarDesdeSheet=function(id){ cerrarSheet(); borrar(id); };
 
@@ -1491,9 +1522,9 @@ function cargarMes(silencioso){
     cont.innerHTML=htmlMes(r.resumen, r.serie||[]);
     if(silencioso) cont.scrollTop=y;      // no te tiro para arriba si estabas mirando abajo
     // Para decidir en el toque si un pendiente es fijo hace falta el historial.
-    // Lo traigo ahora, en segundo plano, así el toque no espera la red.
-    var fc=r.resumen.faltaCargar;
-    if(fc && fc.items && fc.items.length) historialParaPendientes().catch(function(){});
+    // Lo traigo ahora, en segundo plano, así el toque no espera la red. Ahora
+    // siempre: también lo usa el aviso de gasto repetido al guardar.
+    historialParaPendientes().catch(function(){});
   }).catch(function(){
     if(silencioso) return;
     cont.innerHTML='<div class="vacio">No pude conectarme.<br>Revisá la configuración en <b>Más</b>.</div>';
