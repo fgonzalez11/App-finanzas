@@ -178,6 +178,54 @@ console.log('\n=== BOTÓN DE PERSONA EN EL BOT ===');
   borrarMovimiento_(idMov);
 }
 
+/* El atajo de iPhone: manda un formulario (no JSON) con lo que entrega Wallet.
+ * Comercio y cantidad vienen como texto del teléfono, en cualquier formato. */
+console.log('\n=== ATAJO DE APPLE PAY ===');
+function atajo(campos) {
+  olvidarCache_();
+  resetStats();
+  const r = doPost({ postData: { contents: 'op=atajo' }, parameter: Object.assign({ op: 'atajo', k: 'demo' }, campos) });
+  return JSON.parse(r.getContent());
+}
+const ultimo = () => { const f = hojaMov_().getLastRow(); return filaAObjeto_(hojaMov_().getRange(f, 1, 1, TOTAL_COLS).getValues()[0]); };
+
+let f0 = filas();
+let r = atajo({ comercio: 'Cerveza Patagonia', cantidad: '$ 53.400,00', tarjeta: 'BBVA Visa Débito' });
+chequear('un pago con formato argentino se guarda', r.ok === true && filas() === f0 + 1, JSON.stringify(r));
+let u = ultimo();
+chequear('el importe sale bien y negativo', u.importe === -53400, String(u.importe));
+chequear('queda con origen atajo, comercio como detalle y medio Débito',
+  u.origen === 'atajo' && u.detalle === 'Cerveza Patagonia' && u.medio === 'Débito', JSON.stringify([u.origen, u.detalle, u.medio]));
+chequear('avisa por Telegram con los botones para corregir',
+  stats.fetch.length === 1 && /Cerveza Patagonia/.test(JSON.parse(stats.fetch[0].payload).text) &&
+  /cat:/.test(stats.fetch[0].payload), stats.fetch.length + ' llamadas');
+
+for (const [cant, esperado] of [['53400', 53400], ['ARS 12.500,50', 12500.5], ['2.500', 2500], ['1500,5', 1500.5]]) {
+  r = atajo({ comercio: 'Comercio ' + cant, cantidad: cant });
+  chequear('lee la cantidad "' + cant + '"', r.ok && ultimo().importe === -esperado, String(ultimo().importe));
+}
+
+f0 = filas();
+r = atajo({ comercio: 'Cerveza Patagonia', cantidad: '$ 53.400,00' });
+chequear('el mismo pago dos veces seguidas no se duplica', r.repetido === true && filas() === f0, 'filas ' + (filas() - f0));
+
+f0 = filas();
+r = atajo({ comercio: 'Algo', cantidad: 'sin monto' });
+chequear('si no hay monto legible no guarda nada y lo dice', r.ok === false && filas() === f0, r.error);
+
+// aprende: corregís la categoría una vez y la próxima compra ahí ya entra bien
+r = atajo({ comercio: 'Zzqx Aprendiz', cantidad: '1000' });
+chequear('un comercio desconocido entra como Otros', ultimo().categoria === 'Otros', ultimo().categoria);
+actualizarMovimiento_(r.id, { categoria: 'Supermercados' });
+r = atajo({ comercio: 'zzqx   aprendiz', cantidad: '2000' });
+chequear('la próxima compra ahí usa la categoría que corregiste', ultimo().categoria === 'Supermercados', ultimo().categoria);
+
+// si Telegram falla, el gasto igual queda guardado
+global.UrlFetchApp.fetch = () => { throw new Error('sin red'); };
+f0 = filas();
+r = atajo({ comercio: 'Sin red', cantidad: '3000' });
+chequear('si falla el aviso de Telegram el gasto queda guardado', r.ok === true && filas() === f0 + 1);
+
 console.log('\n=== CHAT NO AUTORIZADO ===');
 const filasAntes = filas();
 post({ update_id: 900020, message: { message_id: 5, chat: { id: 999 }, text: '9999 nafta' } });
