@@ -41,6 +41,19 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
   border-radius:999px;padding:9px 14px;color:var(--ink);font-size:15px;outline:none}
 .buscador::placeholder{color:var(--muted)}
 .buscador:focus{border-color:var(--accent)}
+.selMes{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 16px 10px}
+.selMes button{background:var(--surface-2);color:var(--ink);border:0;border-radius:999px;
+  height:36px;font-size:15px}
+.selMes .flecha{width:44px;font-size:20px}
+.selMes .nombre{flex:1;font-weight:600}
+.resMes{margin:0 0 6px;padding:12px 16px;background:var(--surface-2);border-radius:14px}
+.resMes .tot{display:flex;justify-content:space-between;gap:12px;font-size:15px}
+.resMes .tot b{display:block;font-size:19px;margin-top:2px}
+.resMes .rcat{position:relative;display:flex;justify-content:space-between;font-size:13.5px;color:var(--ink-2);
+  padding:5px 6px;margin-top:3px;border-radius:6px;overflow:hidden}
+/* La barra va de fondo y proporcional a la categoría más grande del mes. */
+.resMes .rcat i{position:absolute;left:0;top:0;bottom:0;background:var(--accent);opacity:.22;border-radius:6px}
+.resMes .rcat span{position:relative}
 
 /* ---------- cargar ---------- */
 .monto{flex:0 0 auto;padding:14px 16px 8px;text-align:center;position:relative}
@@ -285,6 +298,11 @@ table.prev th{color:var(--muted);font-weight:600}
     <div class="titulo">Últimos movimientos</div>
     <input class="buscador" id="buscarMov" placeholder="🔍 Buscar en todo el historial…"
       autocomplete="off" autocorrect="off" autocapitalize="off">
+    <div class="selMes">
+      <button class="flecha" id="mesAnt" aria-label="Mes anterior">‹</button>
+      <button class="nombre" id="mesNombre">Últimos movimientos</button>
+      <button class="flecha" id="mesSig" aria-label="Mes siguiente">›</button>
+    </div>
     <div class="scroll" id="lista"></div>
   </section>
 
@@ -712,7 +730,7 @@ var store = {
 /* Versión de la app. La subo cada vez que te paso un index.html nuevo y se ve
    abajo de todo en "Más". Si no coincide con la que te dije, lo que está
    corriendo en el teléfono es la copia vieja, no el archivo que subiste. */
-var APP_VER = '22 · Aviso de gasto repetido en el mes';
+var APP_VER = '23 · Selector de mes en Últimos';
 
 var CFG = { url: store.get('g.url')||'', key: store.get('g.key')||'' };
 function guardarCfg(url,key){
@@ -1297,9 +1315,10 @@ window.vaciarCola=vaciarCola;
 function pintarLista(movimientos, silencioso){
   var cont=document.getElementById('lista');
   ST.movimientos=movimientos;        // lo que está en pantalla ahora: de acá sale editar()
+  var cabecera=MES.sel?resumenDelMes(movimientos):'';
   if(!movimientos.length){
-    cont.innerHTML='<div class="vacio">'+
-      (BUSCAR.texto?'Nada con ese texto.':'Todavía no hay movimientos.')+'</div>';
+    cont.innerHTML=cabecera+'<div class="vacio">'+
+      (BUSCAR.texto?'Nada con ese texto.':MES.sel?'Sin movimientos en este mes.':'Todavía no hay movimientos.')+'</div>';
     return;
   }
   var hoy=hoyISO();
@@ -1330,7 +1349,7 @@ function pintarLista(movimientos, silencioso){
     return h;
   }
 
-  var html=bloque(pasados,false);
+  var html=cabecera+bloque(pasados,false);
   if(futuros.length){
     html+='<div class="dia" style="color:var(--accent);padding-top:22px">'+
       'Proyectado · '+futuros.length+'</div>'+bloque(futuros,true);
@@ -1341,7 +1360,7 @@ function pintarLista(movimientos, silencioso){
 }
 
 function cargarLista(silencioso){
-  if(BUSCAR.texto) return refrescarBusqueda();
+  if(BUSCAR.texto||MES.sel) return refrescarBusqueda();
   var cont=document.getElementById('lista');
   if(!silencioso) cont.innerHTML='<div class="vacio">Cargando…</div>';
   return api({op:'listar',limite:80}).then(function(r){
@@ -1368,7 +1387,8 @@ var BUSCAR={ texto:'', todos:null, cargando:null };
 function filtrarBuscar(todos){
   var t=BUSCAR.texto;
   return todos.filter(function(m){
-    return (m.detalle&&m.detalle.toLowerCase().indexOf(t)>=0)||
+    if(MES.sel && String(m.fecha).slice(0,7)!==MES.sel) return false;
+    return !t || (m.detalle&&m.detalle.toLowerCase().indexOf(t)>=0)||
       (m.categoria&&m.categoria.toLowerCase().indexOf(t)>=0)||
       (m.persona&&m.persona.toLowerCase().indexOf(t)>=0)||
       (m.medio&&m.medio.toLowerCase().indexOf(t)>=0);
@@ -1377,12 +1397,12 @@ function filtrarBuscar(todos){
 
 function refrescarBusqueda(){
   var cont=document.getElementById('lista');
-  cont.innerHTML='<div class="vacio">Buscando en todo el historial…</div>';
+  cont.innerHTML='<div class="vacio">'+(MES.sel&&!BUSCAR.texto?'Cargando el mes…':'Buscando en todo el historial…')+'</div>';
   BUSCAR.cargando=api({op:'listar',limite:5000},30000).then(function(r){
     BUSCAR.cargando=null;
     if(!r||!r.ok) throw new Error('error');
     BUSCAR.todos=r.movimientos;
-    if(BUSCAR.texto) pintarLista(filtrarBuscar(BUSCAR.todos));
+    repintar();
   }).catch(function(){
     BUSCAR.cargando=null;
     cont.innerHTML='<div class="vacio">No pude traer el historial.<br>Probá de nuevo.</div>';
@@ -1390,12 +1410,81 @@ function refrescarBusqueda(){
   return BUSCAR.cargando;
 }
 
-window.buscarMovs=function(v){
-  BUSCAR.texto=(v||'').trim().toLowerCase();
-  if(!BUSCAR.texto){ pintarLista(ST.ultimos||[]); return; }
+/* Decide qué mostrar según haya mes elegido y/o texto buscado. */
+function repintar(){
+  if(!BUSCAR.texto && !MES.sel){ pintarLista(ST.ultimos||[]); return; }
   if(BUSCAR.todos){ pintarLista(filtrarBuscar(BUSCAR.todos)); return; }
   if(!BUSCAR.cargando) refrescarBusqueda();
+}
+window.buscarMovs=function(v){
+  BUSCAR.texto=(v||'').trim().toLowerCase();
+  repintar();
 };
+
+/* ---------------------- ver un mes puntual ----------------------------
+   Reusa el historial completo que ya trae el buscador (BUSCAR.todos), así que
+   no toca el backend. Los totales salen de la naturaleza del tipo, igual que
+   en el resto de la app: un reintegro en una categoría de gasto resta del gasto. */
+var MES={ sel:null };      // 'YYYY-MM', o null = los últimos movimientos de siempre
+var MESES_LARGOS=['enero','febrero','marzo','abril','mayo','junio','julio','agosto',
+  'septiembre','octubre','noviembre','diciembre'];
+function mesDe(ym,delta){
+  var p=ym.split('-'), d=new Date(+p[0],+p[1]-1+delta,1);
+  return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2);
+}
+function etiquetaMes(ym){
+  var p=ym.split('-'), n=MESES_LARGOS[+p[1]-1]; return n.charAt(0).toUpperCase()+n.slice(1)+' '+p[0];
+}
+function pintarSelMes(){
+  document.getElementById('mesNombre').textContent=MES.sel?etiquetaMes(MES.sel):'Últimos movimientos';
+  document.getElementById('mesSig').style.visibility=MES.sel?'visible':'hidden';
+}
+function moverMes(delta){
+  var actual=hoyISO().slice(0,7);
+  if(!MES.sel){
+    if(delta>0) return;
+    MES.sel=mesDe(actual,-1);          // desde "Últimos", ‹ salta al mes anterior al actual
+  }else{
+    MES.sel=mesDe(MES.sel,delta);
+    if(MES.sel>=actual) MES.sel=null;  // llegar al mes en curso vuelve a "Últimos"
+  }
+  pintarSelMes(); repintar();
+  document.getElementById('lista').scrollTop=0;
+}
+document.getElementById('mesAnt').addEventListener('click',function(){ moverMes(-1); });
+document.getElementById('mesSig').addEventListener('click',function(){ moverMes(1); });
+document.getElementById('mesNombre').addEventListener('click',function(){
+  if(MES.sel){ MES.sel=null; pintarSelMes(); repintar(); }
+});
+pintarSelMes();
+
+function naturalezaDe(tipo){
+  for(var i=0;i<ST.tipos.length;i++) if(ST.tipos[i].nombre===tipo) return ST.tipos[i].naturaleza;
+  return '';
+}
+function resumenDelMes(movs){
+  var gastos=0, ingresos=0, porCat={}, hayUSD=false;
+  movs.forEach(function(m){
+    if((m.moneda||'ARS')!=='ARS'){ hayUSD=true; return; }
+    var nat=naturalezaDe(m.tipo);
+    if(nat==='Gasto'){
+      gastos-=m.importe;
+      porCat[m.categoria]=(porCat[m.categoria]||0)-m.importe;
+    }else if(nat==='Ingreso') ingresos+=m.importe;
+  });
+  var cats=Object.keys(porCat).map(function(c){ return [c,porCat[c]]; })
+    .sort(function(a,b){ return b[1]-a[1]; });
+  var h='<div class="resMes"><div class="tot">'+
+    '<span>Gastos<b>'+fmt(gastos,'ARS')+'</b></span>'+
+    '<span style="text-align:right">Ingresos<b>'+fmt(ingresos,'ARS')+'</b></span></div>';
+  var tope=cats.length?cats[0][1]:0;
+  cats.forEach(function(c){
+    var ancho=tope>0?Math.max(2,Math.round(c[1]/tope*100)):0;   // reintegros netos pueden dar <=0
+    h+='<div class="rcat"><i style="width:'+ancho+'%"></i><span>'+emoji(c[0])+' '+esc(c[0])+'</span><span>'+fmt(c[1],'ARS')+'</span></div>';
+  });
+  if(hayUSD) h+='<div class="rcat"><span>Los movimientos en dólares no entran en estos totales.</span></div>';
+  return h+'</div>';
+}
 document.getElementById('buscarMov').addEventListener('input',function(){ buscarMovs(this.value); });
 
 /* ---------------------- ponerse al día solo ---------------------------- */
