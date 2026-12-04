@@ -379,6 +379,6 @@ preguntarse si tiene plata adentro.
 
 ## Estado
 
-- Backend: `17 · agenda entiende 10am, 10pm y "10 de la mañana"`
+- Backend: `18 · agenda explica cuando no entiende`
 - App: `23 · Selector de mes en Últimos`
 - Movimientos en la planilla: ~1030
