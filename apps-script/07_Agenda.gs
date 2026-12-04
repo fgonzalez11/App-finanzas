@@ -115,23 +115,26 @@ function sacarDe_(c, m) {
 function extraerHoraAgenda_(c) {
   var m, hh, mm = 0, periodo = '';
 
-  // 10:30 · 10h30 · a las 10:30 hs
-  m = c.p.match(/\b(?:a\s+las?\s+|las?\s+)?(\d{1,2})[:h](\d{2})(?:\s*(?:hs|hrs|horas|h)\b)?/);
-  if (m) {
+  if ((m = c.p.match(/\b(?:a\s+las?\s+)?(\d{1,2})(?:[:h](\d{2}))?\s*([ap])\.?m\b\.?/))) {
+    // 10am · 10:30 pm · a las 8 p.m.  Va primero: si no, "10:30" se lleva la hora y deja el "pm" suelto.
+    hh = +m[1]; mm = m[2] ? +m[2] : 0;
+    periodo = m[3] === 'p' ? 'tarde' : 'manana';
+  } else if ((m = c.p.match(/\b(?:a\s+las?\s+|las?\s+)?(\d{1,2})[:h](\d{2})(?:\s*(?:hs|hrs|horas|h)\b)?/))) {
+    // 10:30 · 10h30 · a las 10:30 hs
     hh = +m[1]; mm = +m[2];
-  } else {
+  } else if ((m = c.p.match(/\ba\s+las?\s+(\d{1,2})(?:\s*(?:hs|hrs|horas|h)\b)?(?:\s+y\s+(media|cuarto)\b)?(?:\s+de\s+la\s+(manana|tarde|noche|madrugada)\b)?/))) {
     // a las 10 · a las 10 y media · a las 3 de la tarde
-    m = c.p.match(/\ba\s+las?\s+(\d{1,2})(?:\s*(?:hs|hrs|horas|h)\b)?(?:\s+y\s+(media|cuarto)\b)?(?:\s+de\s+la\s+(manana|tarde|noche|madrugada)\b)?/);
-    if (m) {
-      hh = +m[1];
-      if (m[2]) mm = m[2] === 'media' ? 30 : 15;
-      periodo = m[3] || '';
-    } else {
-      // 10hs · 15 hs
-      m = c.p.match(/\b(\d{1,2})\s*(?:hs|hrs|horas|h)\b/);
-      if (!m) return null;
-      hh = +m[1];
-    }
+    hh = +m[1];
+    if (m[2]) mm = m[2] === 'media' ? 30 : 15;
+    periodo = m[3] || '';
+  } else if ((m = c.p.match(/\b(\d{1,2})(?:[:h](\d{2}))?\s+de\s+la\s+(manana|tarde|noche|madrugada)\b/))) {
+    // 10 de la mañana · 3 de la tarde (sin el "a las")
+    hh = +m[1]; mm = m[2] ? +m[2] : 0; periodo = m[3];
+  } else if ((m = c.p.match(/\b(\d{1,2})\s*(?:hs|hrs|horas|h)\b/))) {
+    // 10hs · 15 hs
+    hh = +m[1];
+  } else {
+    return null;
   }
   if (hh > 23 || mm > 59) return null;
 

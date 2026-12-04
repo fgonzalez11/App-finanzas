@@ -379,6 +379,6 @@ preguntarse si tiene plata adentro.
 
 ## Estado
 
-- Backend: `16 · agenda con avisos en Telegram y Google Calendar` (pendiente de desplegar)
+- Backend: `17 · agenda entiende 10am, 10pm y "10 de la mañana"`
 - App: `23 · Selector de mes en Últimos`
 - Movimientos en la planilla: ~1030

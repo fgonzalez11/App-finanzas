@@ -42,7 +42,16 @@ const casos = [
   ['recordame mañana llamar al banco', '2026-12-05', '', 'Llamar al banco'],
   ['turno 10h30 médico mañana', '2026-12-05', '10:30', 'Turno médico'],
   ['reunión el 31/12 a las 20', '2026-12-31', '20:00', 'Reunión'],
-  ['el próximo lunes gimnasio nuevo', '2026-12-07', '', 'Gimnasio nuevo']
+  ['el próximo lunes gimnasio nuevo', '2026-12-07', '', 'Gimnasio nuevo'],
+  // formatos de hora que faltaban (se detectó en producción con "10am")
+  ['turno dentista de prueba mañana 10am', '2026-12-05', '10:00', 'Turno dentista de prueba'],
+  ['mañana 10 AM dentista', '2026-12-05', '10:00', 'Dentista'],
+  ['reunión mañana 8:15 pm', '2026-12-05', '20:15', 'Reunión'],
+  ['gimnasio mañana a las 7 p.m.', '2026-12-05', '19:00', 'Gimnasio'],
+  ['vuelo mañana 12am', '2026-12-05', '00:00', 'Vuelo'],
+  ['pediatra mañana 10 de la mañana', '2026-12-05', '10:00', 'Pediatra'],
+  ['pediatra mañana 4 de la tarde', '2026-12-05', '16:00', 'Pediatra'],
+  ['3 amigos mañana', '2026-12-05', '', '3 amigos']                  // "am" dentro de una palabra no es una hora
 ];
 casos.forEach(([texto, fecha, hora, titulo]) => {
   const a = parsearAgenda_(texto, HOY);
@@ -61,6 +70,7 @@ const esGasto = [
   'nafta hoy', 'turno peluquería $15000 jueves', 'nafta 5000 el lunes', '3 lucas cena con flor mañana',
   'sommier 480000 en 6 cuotas', 'hola', 'ok', 'cobré el sueldo 6.720.000', 'turno 10/12/2020 algo'
 ];
+esAgenda.push('turno dentista de prueba mañana 10am', 'mañana 10 AM dentista');
 esAgenda.forEach(t => chequear(`agenda: "${t}"`, !!detectarAgenda_(t, HOY)));
 esGasto.forEach(t => chequear(`NO agenda: "${t}"`, !detectarAgenda_(t, HOY)));
 
