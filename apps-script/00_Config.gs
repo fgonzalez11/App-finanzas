@@ -23,13 +23,14 @@
  * apuntando a la vieja). Lo que hay que hacer es
  * "Gestionar implementaciones → ✏️ → Versión: Nueva".
  */
-var VERSION = '15 · gastos desde el atajo de Apple Pay';
+var VERSION = '16 · agenda con avisos en Telegram y Google Calendar';
 
 var HOJA_MOVIMIENTOS  = 'Movimientos';
 var HOJA_CATEGORIAS   = 'Categorias';
 var HOJA_TIPOS        = 'Tipos';
 var HOJA_PERSONAS     = 'Personas';
 var HOJA_RECORDATORIOS = 'Recordatorios';
+var HOJA_AGENDA       = 'Agenda';
 var HOJA_RESUMEN      = 'Resumen';
 
 /* Aviso: día hábil anterior al vencimiento, a esta hora.
@@ -95,6 +96,8 @@ function onOpen() {
     .addSeparator()
     .addItem('🔔 Activar los recordatorios', 'instalarRecordatorios')
     .addItem('Probar los recordatorios ahora', 'revisarRecordatorios')
+    .addSeparator()
+    .addItem('📅 Activar la agenda (Calendar y avisos)', 'instalarAgenda')
     .addSeparator()
     .addItem('Recalcular resumen', 'refrescarResumen')
     .addItem('Limpiar movimientos duplicados', 'limpiarDuplicados')
