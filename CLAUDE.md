@@ -274,6 +274,14 @@ PC. **No hacerlas sin hablarlo antes con él.**
    descarta cualquier campo vacío, así que en Editar movimiento no se puede
    sacarle la persona a un gasto: el cambio se ignora. Hay que aceptar el vacío
    para `persona`.
+3. **Agenda por audio.** Hoy la agenda solo entiende texto. Fa quiere mandarle al bot
+   una nota de voz ("turno con el dentista el jueves a las diez") y que la agende.
+   Es lo más útil que quedó afuera. Ojo con el diseño: los audios hoy van directo a
+   `iaAudioAGasto_` (`04_IA.gs`), que pide un monto; para agenda hay que decidir si
+   transcribir primero y pasar el texto por `detectarAgenda_` (una llamada extra a
+   Gemini por audio) o clasificar en una sola llamada. Cuidar la velocidad: si el bot
+   tarda, Telegram reintenta (trampa 7). Después de esto, en la misma línea: fotos
+   de turnos, tareas que se repiten, "en 30 minutos" y un resumen de la mañana.
 ### Hechos
 
 - **Agenda con avisos (2026-12-04).** Turnos, tareas del jardín, el service: lo que
