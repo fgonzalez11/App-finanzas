@@ -194,7 +194,56 @@ g.CacheService = {
     remove: k => { delete cacheMem[k]; }
   })
 };
-g.ScriptApp = { getService: () => ({ getUrl: () => '' }) };
+/* Disparadores. Igual que en Apps Script, everyMinutes solo acepta 1, 5, 10, 15 o 30. */
+const disparadores = [];
+g.ScriptApp = {
+  getService: () => ({ getUrl: () => '' }),
+  getProjectTriggers: () => disparadores.slice(),
+  deleteTrigger: t => { const i = disparadores.indexOf(t); if (i >= 0) disparadores.splice(i, 1); },
+  newTrigger: fn => {
+    const b = { fn };
+    b.timeBased = () => b;
+    b.everyMinutes = n => {
+      if ([1, 5, 10, 15, 30].indexOf(n) < 0) throw new Error('everyMinutes no acepta ' + n);
+      b.cada = n; return b;
+    };
+    b.everyDays = () => b; b.atHour = () => b; b.inTimezone = () => b;
+    b.create = () => { const t = { getHandlerFunction: () => fn, cada: b.cada }; disparadores.push(t); return t; };
+    return b;
+  }
+};
+
+/* Calendar. Con las limitaciones que importan: un aviso no puede ser negativo. */
+const calendario = { calendarios: [], eventos: [] };
+g.CalendarApp = {
+  getCalendarById: id => calendario.calendarios.find(c => c.getId() === id) || null,
+  getCalendarsByName: n => calendario.calendarios.filter(c => c.nombre === n),
+  createCalendar: (nombre, opciones) => {
+    const cal = {
+      nombre, opciones, _id: 'cal-' + (calendario.calendarios.length + 1),
+      getId() { return this._id; },
+      createEvent(titulo, ini, fin, opts) {
+        if (!(ini instanceof Date) || !(fin instanceof Date)) throw new Error('fechas inválidas');
+        const ev = {
+          _id: 'ev-' + (calendario.eventos.length + 1) + '@google.com', titulo, ini, fin,
+          descripcion: (opts && opts.description) || '', avisos: ['default'], borrado: false,
+          getId() { return this._id; },
+          removeAllReminders() { this.avisos = []; return this; },
+          addPopupReminder(min) {
+            if (!(min >= 0)) throw new Error('minutesBefore tiene que ser >= 0');
+            this.avisos.push(min); return this;
+          },
+          deleteEvent() { this.borrado = true; }
+        };
+        calendario.eventos.push(ev);
+        return ev;
+      },
+      getEventById(id) { return calendario.eventos.find(e => e.getId() === id && !e.borrado) || null; }
+    };
+    calendario.calendarios.push(cal);
+    return cal;
+  }
+};
 g.ContentService = {
   createTextOutput: t => {
     const salida = { _t: t, _mime: 'text/plain' };
@@ -206,10 +255,10 @@ g.ContentService = {
 };
 
 // Cargamos el backend real, en orden
-['00_Config', '02_Parser', '03_Datos', '04_IA', '05_Telegram', '06_Api', '01_Setup']
+['00_Config', '02_Parser', '03_Datos', '04_IA', '05_Telegram', '06_Api', '07_Agenda', '01_Setup']
   .forEach(f => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'apps-script', f + '.gs'), 'utf8');
     (0, eval)(src);
   });
 
-module.exports = { hojas, SS, stats, resetStats };
+module.exports = { hojas, SS, stats, resetStats, calendario, disparadores };

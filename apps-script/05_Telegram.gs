@@ -114,7 +114,8 @@ var PIEZAS_ = [
   ['03_Datos',    function () { return crearPlanEnCuotas_; }],
   ['04_IA',       function () { return interpretarTexto_; }],
   ['05_Telegram', function () { return textoPlan_; }],
-  ['06_Api',      function () { return opSugerir_; }]
+  ['06_Api',      function () { return opSugerir_; }],
+  ['07_Agenda',   function () { return revisarAgenda; }]
 ];
 
 function archivosCargados_() {
@@ -171,6 +172,12 @@ function textoDiagnostico_() {
   if (guardada && w.url && guardada !== w.url) {
     l.push('\n⚠️ La URL que tiene Telegram no es la última que implementaste.');
   }
+  l.push('\n<b>Agenda</b>');
+  try {
+    var avisos = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'revisarAgenda'; });
+    l.push('Avisos cada 5 min: ' + (avisos ? '✅' : '❌ sin activar (menú → 📅 Activar la agenda)'));
+    l.push('Calendario: ' + (getProp_('AGENDA_CAL_ID') ? '✅' : '❌ sin crear'));
+  } catch (eD) { l.push('❌ No pude revisar la agenda: ' + eD); }
   l.push('\n<b>Planilla</b>');
   l.push('Movimientos: ' + Math.max(0, hojaMov_().getLastRow() - 1));
   l.push('Categorías: ' + leerCategorias_().length + ' · Tipos: ' + leerTipos_().length);
@@ -206,6 +213,21 @@ function manejarUpdate_(update) {
   var hoy = new Date();
 
   if (msg.text && msg.text.charAt(0) === '/') return manejarComando_(chatId, msg.text, categorias);
+
+  // Agenda antes que gasto: "turno dentista jueves 15 a las 10:30" tiene números
+  // que el parser de gastos tomaría por plata. Si algo falla al detectar, seguimos
+  // como gasto (fallar abierto): que el bot nunca quede mudo por esto.
+  var agenda = null;
+  try { agenda = msg.text ? detectarAgenda_(msg.text, hoy) : null; }
+  catch (eAg) { Logger.log('agenda: ' + eAg); }
+  if (agenda) return manejarAgenda_(chatId, agenda, hoy);
+  try {
+    if (msg.text && pideAgendaSinFecha_(msg.text, hoy)) {
+      tgEnviar_(chatId, '📅 ¿Para cuándo? Decime el día y, si querés, la hora.\n\n' +
+        'Por ejemplo:\n<code>' + msg.text.trim().replace(/</g, '&lt;') + ' el jueves a las 10</code>');
+      return;
+    }
+  } catch (eAg2) { Logger.log('agenda: ' + eAg2); }
 
   var g = null, aviso = '';
 
@@ -362,6 +384,8 @@ function manejarCallback_(cb) {
   if (!chatAutorizado_(chatId)) return;
   var partes = String(cb.data || '').split(':');
   var accion = partes[0], id = partes[1];
+
+  if (accion === 'agx' || accion === 'agl') return manejarCallbackAgenda_(cb, accion, id);
 
   if (accion === 'rc' || accion === 'ro' || accion === 'rx') {
     if (manejarCallbackRecordatorio_(cb, accion, partes)) return;
@@ -621,10 +645,16 @@ function manejarComando_(chatId, texto, categorias) {
       '· <code>6 cuotas de 80000 sommier</code>\n' +
       'Te crea una fila por mes, no una sola por el total.\n\n' +
       'También podés mandarme una <b>nota de voz</b> o la <b>foto de un ticket</b>.\n\n' +
+      '<b>Agenda</b> (turnos, tareas, lo que tenga fecha)\n' +
+      '· <code>turno dentista jueves 15 a las 10:30</code>\n' +
+      '· <code>podar el pasto el sábado</code>\n' +
+      '· <code>recordame pagar la patente el 20</code>\n' +
+      'Te aviso 1 hora antes, y queda en tu Google Calendar.\n\n' +
       '<b>Comandos</b>\n' +
       '/ping — ver si estoy vivo\n' +
       '/diag — revisar la conexión\n' +
       '/recordatorios — lo que falta cargar este mes\n' +
+      '/agenda — lo que tenés agendado\n' +
       '/mes — ingresos, gastos y ahorro del mes\n' +
       '/hoy — lo de hoy\n' +
       '/ultimos — últimos 10 movimientos\n' +
@@ -742,6 +772,8 @@ function manejarComando_(chatId, texto, categorias) {
     }).join('\n'));
     return;
   }
+
+  if (cmd === '/agenda') { comandoAgenda_(chatId); return; }
 
   if (cmd === '/planilla') { tgEnviar_(chatId, ss_().getUrl()); return; }
 

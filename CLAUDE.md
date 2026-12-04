@@ -86,6 +86,7 @@ PWA iPhone ─┘                                        (la fuente de la verdad
 | `apps-script/04_IA.gs` | Gemini para audios, fotos y frases que las reglas no entienden |
 | `apps-script/05_Telegram.gs` | Webhook, mensajes, botones, comandos, recordatorios |
 | `apps-script/06_Api.gs` | `doGet`/`doPost`, importación del resumen de tarjeta, ops de la app |
+| `apps-script/07_Agenda.gs` | Agenda: turnos y tareas con fecha. Parser, hoja `Agenda`, Google Calendar y avisos |
 | `pwa/index.html` | La app entera: estilos, pantallas y lógica |
 | `pwa/resumen.js` | Lector de PDF de resumen de tarjeta (corre en el teléfono) |
 | `pwa/sw.js` | Service worker: la app abre sin señal |
@@ -156,6 +157,7 @@ node test/test_backend.js     # resúmenes, categorías, personas, disponible, o
 node test/test_webhook.js     # webhook, reintentos, idempotencia, botones
 node test/test_cuotas.js      # planes en cuotas de punta a punta
 node test/test_resumen.js     # lector de PDF contra el resumen real
+node test/test_agenda.js      # agenda: parser, Calendar emulado, botones y avisos
 
 node test/server.js                    # servidor de prueba en :8099 (sirve pwa/)
 DIST=1 node test/server.js             # sirve el bundle final, que es lo que se publica
@@ -176,13 +178,18 @@ producción mostraba `$ %.,2f`. Si una API de Google no soporta algo, el shim ta
 
 ## Cómo se despliega
 
-**Backend** — cuando cambia algún `.gs`:
+**Backend** — cuando cambia algún `.gs` (si hay un archivo NUEVO, como `07_Agenda.gs`,
+hay que crearlo en el editor con el mismo nombre; `/diag` avisa si falta):
 1. Pegar los archivos cambiados en el editor de Apps Script.
 2. **Gestionar implementaciones → ✏️ → Versión: Nueva.**
    *"Nueva implementación" crea una URL distinta y Telegram sigue apuntando a la
    vieja.* Es el error clásico.
 3. Verificar con `/ping` en el bot o con `🩺 Diagnosticar el bot`: tiene que decir
    la `VERSION` de `00_Config.gs`.
+4. **Solo la primera vez que se despliega la agenda:** menú de la planilla →
+   `📅 Activar la agenda`. Google pide el permiso de Calendar (hay que aceptarlo desde
+   el editor: en un mensaje del bot no aparece) y crea el calendario `Agenda del bot`
+   y el disparador de 5 minutos. El diagnóstico muestra si quedó activo.
 
 **App** — cuando cambia `pwa/`:
 ```bash
@@ -243,6 +250,10 @@ Cada una costó un bug en producción. Están en orden de cuánto dolieron.
 12. **No escribir fechas fijas en las pruebas.** Se rompen solas con el paso del
     tiempo y hacen perder media hora buscando un bug que no existe.
 
+13. **`sinAcentos_` no convierte la ñ.** "mañana" nunca coincidía con un patrón escrito
+    "manana". La agenda usa `planoAgenda_`, que la pasa a mano. El parser de gastos
+    no la necesita hoy; si algún día busca "mañana" ahí, acordarse.
+
 ---
 
 ## Pendientes acordados con Fa
@@ -264,6 +275,25 @@ PC. **No hacerlas sin hablarlo antes con él.**
    sacarle la persona a un gasto: el cambio se ignora. Hay que aceptar el vacío
    para `persona`.
 ### Hechos
+
+- **Agenda con avisos (2026-12-04).** Turnos, tareas del jardín, el service: lo que
+  tenga fecha y no sea un gasto. Se lo mandás al bot ("turno dentista mañana a las
+  10:30", "podar el pasto en 10 días", "recordame pagar la patente el 20"), queda en la
+  hoja `Agenda` y en un calendario propio de Google Calendar (`Agenda del bot`, para
+  poder limpiarlo sin tocar el tuyo). Dos avisos distintos a propósito, decisión de Fa:
+  **Telegram 1 hora antes** (sin hora, a las 9:00 del día) y **Calendar 30 min antes**
+  (sin hora, el evento queda a las 9:00 y avisa ahí). Decisiones que no son obvias:
+  el parser mira hacia ADELANTE (el de gastos mira al pasado); la decisión
+  agenda-o-gasto está en `detectarAgenda_` (un gasto con fecha tiene números en el
+  resto del texto, una agenda no; "nafta hoy" sigue siendo un gasto al que le falta el
+  monto); "a las 5" se toma como de la tarde; "jueves 15" busca el próximo mes en que
+  el 15 cae jueves. Carga directo y ofrece 🗑 Cancelar, como los gastos, en vez de
+  pedir confirmación. Si Calendar no está autorizado la agenda y los avisos de Telegram
+  siguen andando y el bot lo dice. `revisarAgenda` corre cada 5 minutos y lee solo la
+  hoja Agenda. Para cambiar o cancelar hay que usar el bot: lo que se mueva a mano en
+  Google Calendar o en la hoja no se sincroniza. Quedó afuera a propósito (se puede
+  sumar): audios y fotos de turnos, tareas que se repiten, "en 30 minutos" y el
+  resumen de la mañana. Cubierto en `test/test_agenda.js`.
 
 - **Reintegros en categorías de gasto (2026-12-02).** Cargar con el chip Ingreso en
   una categoría de un tipo de gasto (ej. la devolución de un gasto compartido de
@@ -349,6 +379,6 @@ preguntarse si tiene plata adentro.
 
 ## Estado
 
-- Backend: `14 · reintegros positivos en categorías de gasto`
-- App: `21 · Detalle a todo el ancho y 9 categorías`
+- Backend: `16 · agenda con avisos en Telegram y Google Calendar` (pendiente de desplegar)
+- App: `23 · Selector de mes en Últimos`
 - Movimientos en la planilla: ~1030
