@@ -253,6 +253,13 @@ function manejarUpdate_(update) {
   }
 
   if (!g || !g.ok) {
+    // Si tiene pinta de agenda (una fecha futura) pero no la pudimos cerrar,
+    // decirlo: "no encontré el monto" confunde cuando no estabas cargando un gasto.
+    var ayudaAgenda = '';
+    try { ayudaAgenda = msg.text ? ayudaAgendaNoEntendida_(msg.text, hoy) : ''; }
+    catch (eAy) { Logger.log('agenda: ' + eAy); }
+    if (ayudaAgenda) { tgEnviar_(chatId, ayudaAgenda); return; }
+
     tgEnviar_(chatId,
       'No encontré el monto 🤔\n\nProbá algo tipo:\n' +
       '<code>2500 nafta</code>\n<code>ayer 1.200 la anonima con débito</code>\n' +

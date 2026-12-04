@@ -144,6 +144,19 @@ chequear('lo aclara en la descripción', evPoda && /9:00/.test(evPoda.descripcio
 chequear('y la confirmación dice que avisa a las 9:00',
   /9:00/.test(mensajes().slice(-1)[0].text), mensajes().slice(-1)[0].text.split('\n').slice(-1)[0]);
 
+console.log('\n=== SI PARECE AGENDA PERO NO SE PUDO CERRAR ===');
+resetStats();
+const nAg = leerAgenda_().length, nMov = hojaMov_().getLastRow();
+post(update(909998, 'turno 2do piso mañana'));
+chequear('no agenda ni carga un gasto', leerAgenda_().length === nAg && hojaMov_().getLastRow() === nMov);
+const ayuda = mensajes().slice(-1)[0];
+chequear('explica que parece una agenda, en vez de "no encontré el monto"',
+  /Parece una agenda/.test(ayuda.text) && !/No encontré el monto/.test(ayuda.text), ayuda.text.split('\n')[0]);
+chequear('dice qué entendió', /Turno 2do piso/.test(ayuda.text));
+resetStats();
+post(update(909997, 'qué onda'));
+chequear('un texto cualquiera sigue contestando lo de siempre', /No encontré el monto/.test(mensajes().slice(-1)[0].text));
+
 console.log('\n=== LOS GASTOS SIGUEN IGUAL ===');
 const antes = hojaMov_().getLastRow(), agAntes = leerAgenda_().length;
 post(update(910003, '2500 nafta'));

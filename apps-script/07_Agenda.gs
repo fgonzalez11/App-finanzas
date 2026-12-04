@@ -291,6 +291,23 @@ function pideAgendaSinFecha_(texto, hoy) {
   return !a.ok && !a.pasado;
 }
 
+/**
+ * Se llama cuando el texto no se pudo cargar como gasto. Si encontramos una fecha
+ * pero no pudimos cerrar la agenda (por ejemplo un número suelto en el detalle),
+ * le contamos qué entendimos y cómo escribirlo, en vez del "no encontré el monto".
+ * Devuelve '' si no parece agenda.
+ */
+function ayudaAgendaNoEntendida_(texto, hoy) {
+  var a = parsearAgenda_(texto, hoy);
+  if (!a.ok) return '';
+  var ahora = partesAhora_(hoy || new Date());
+  return '📅 Parece una agenda, pero no la pude cerrar.\n' +
+    'Entendí: <b>' + escHtml_(a.titulo) + '</b> · 🗓 ' + etiquetaDiaAgenda_(a.fecha, ahora) +
+    (a.hora ? ' · 🕙 ' + a.hora : '') + '\n\n' +
+    'Probá poniendo la hora así y sin números sueltos en el detalle:\n' +
+    '<code>turno dentista mañana a las 10:30</code>';
+}
+
 // ------------------------------------------------------------------ hoja
 
 function crearHojaAgenda_(ss) {
