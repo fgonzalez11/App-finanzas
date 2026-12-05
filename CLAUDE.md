@@ -274,15 +274,31 @@ PC. **No hacerlas sin hablarlo antes con él.**
    descarta cualquier campo vacío, así que en Editar movimiento no se puede
    sacarle la persona a un gasto: el cambio se ignora. Hay que aceptar el vacío
    para `persona`.
-3. **Agenda por audio.** Hoy la agenda solo entiende texto. Fa quiere mandarle al bot
-   una nota de voz ("turno con el dentista el jueves a las diez") y que la agende.
-   Es lo más útil que quedó afuera. Ojo con el diseño: los audios hoy van directo a
-   `iaAudioAGasto_` (`04_IA.gs`), que pide un monto; para agenda hay que decidir si
-   transcribir primero y pasar el texto por `detectarAgenda_` (una llamada extra a
-   Gemini por audio) o clasificar en una sola llamada. Cuidar la velocidad: si el bot
-   tarda, Telegram reintenta (trampa 7). Después de esto, en la misma línea: fotos
-   de turnos, tareas que se repiten, "en 30 minutos" y un resumen de la mañana.
+3. **Más agenda.** Quedó afuera: fotos de turnos, tareas que se repiten (jardín,
+   service), "en 30 minutos" y un resumen de la mañana. También sumar ✏️ Cambiar a cada
+   ítem de `/agenda` (hoy solo está en la confirmación).
+
 ### Hechos
+
+- **Agenda por audio y botón ✏️ Cambiar (2026-12-05).** Un audio ahora puede ser gasto o
+  agenda, y se le habla natural: `iaAudioAMensaje_` (`04_IA.gs`) hace UNA sola llamada a
+  Gemini que transcribe, decide el tipo y extrae los campos (transcribir primero y pasar por
+  las reglas obligaba a hablar "como se escribe", y una llamada más hace lento al bot: trampa
+  7). Se le pasa hoy CON día de la semana para que "el jueves" se resuelva bien.
+  `normalizarAgendaIA_` valida lo que dice Gemini: fecha inexistente, pasada o dudosa no se
+  agenda, se pregunta el día. Una cosa por audio (si mezcla, toma lo primero). La confirmación
+  de agenda por audio muestra "🎤 Entendí: «…»". Audio sin hora = agenda a las 9:00, como el texto.
+  **Cambiar:** botón en cada confirmación de agenda → Fecha/hora, Título o Dejar así. El
+  pendiente vive 10 minutos en CacheService (`agcambio:<chat>`) y el próximo mensaje, de texto
+  o voz, es el cambio. Solo se toca lo que se menciona ("a las 15" conserva el día; "mañana"
+  conserva la hora; para eso `parsearAgenda_` devuelve `tieneFecha`). Falla ABIERTO: si el
+  mensaje no se lee como cambio, se limpia el pendiente y sigue su camino normal (un gasto no se
+  pierde); un comando también lo cancela. Calendar no mueve parejo: se borra el evento viejo y se
+  crea uno nuevo. Al cambiar se vacía `Avisado`, así el aviso de Telegram vuelve a salir.
+  **Mensajes:** un texto que no es ni gasto ni agenda ahora dice "No entendí si es un gasto o un
+  turno" (antes "No encontré el monto", que confundía); un audio sin resolver cuenta qué escuchó;
+  Gemini caído dice "No pude procesar el audio ahora". "No encontré el monto" queda solo para fotos.
+  Cubierto en `test/test_agenda.js` con Gemini simulado.
 
 - **Agenda con avisos (2026-12-04).** Turnos, tareas del jardín, el service: lo que
   tenga fecha y no sea un gasto. Se lo mandás al bot ("turno dentista mañana a las
@@ -387,6 +403,6 @@ preguntarse si tiene plata adentro.
 
 ## Estado
 
-- Backend: `18 · agenda explica cuando no entiende`
+- Backend: `19 · agenda por audio y botón Cambiar`
 - App: `23 · Selector de mes en Últimos`
 - Movimientos en la planilla: ~1030

@@ -23,7 +23,7 @@
  * apuntando a la vieja). Lo que hay que hacer es
  * "Gestionar implementaciones → ✏️ → Versión: Nueva".
  */
-var VERSION = '18 · agenda explica cuando no entiende';
+var VERSION = '19 · agenda por audio y botón Cambiar';
 
 var HOJA_MOVIMIENTOS  = 'Movimientos';
 var HOJA_CATEGORIAS   = 'Categorias';

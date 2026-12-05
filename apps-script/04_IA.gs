@@ -109,6 +109,121 @@ function iaAudioAGasto_(base64, mime, categorias, hoy) {
   return normalizarSalidaIA_(r, categorias, hoy);
 }
 
+var ESQUEMA_AUDIO_ = {
+  type: 'OBJECT',
+  properties: {
+    tipo: { type: 'STRING' },             // gasto | agenda | nada
+    transcripcion: { type: 'STRING' },
+    monto: { type: 'NUMBER' },
+    moneda: { type: 'STRING' },
+    fecha: { type: 'STRING' },
+    categoria: { type: 'STRING' },
+    descripcion: { type: 'STRING' },
+    medio: { type: 'STRING' },
+    esIngreso: { type: 'BOOLEAN' },
+    persona: { type: 'STRING' },
+    cuotas: { type: 'INTEGER' },
+    titulo: { type: 'STRING' },           // agenda
+    hora: { type: 'STRING' },             // agenda, HH:mm
+    fechaDudosa: { type: 'BOOLEAN' }      // agenda: no quedó claro qué día
+  },
+  required: ['tipo', 'transcripcion']
+};
+
+/** "viernes 2026-12-04": con el día de la semana, "el jueves" se resuelve bien. */
+function hoyConDiaPrompt_(hoy) {
+  var p = partesAhora_(hoy || new Date());
+  return DIAS_LARGOS_[diaSemanaDe_(p.ymd)] + ' ' + p.ymd;
+}
+
+/**
+ * Un audio puede ser un gasto o algo para agendar. Una sola llamada decide y
+ * extrae: transcribir primero y pasar por las reglas obligaría a hablar "como
+ * se escribe", y una llamada más haría más lento al bot (si tarda, Telegram reintenta).
+ * Devuelve null si Gemini no contestó. Si no, { tipo, transcripcion, gasto?, agenda? }.
+ */
+function iaAudioAMensaje_(base64, mime, categorias, hoy) {
+  if (!hayIA_()) return null;
+  var r = llamarGemini_([
+    {
+      text: contextoPrompt_(categorias, hoy) +
+        'Hoy es ' + hoyConDiaPrompt_(hoy) + '.\n' +
+        'Escuchá el audio. Transcribilo tal cual en "transcripcion" y decidí "tipo":\n' +
+        '- "gasto": cuenta una plata que salió o entró (hay un monto). Completá los campos de gasto.\n' +
+        '- "agenda": es un turno, tarea o recordatorio con fecha (ej. "turno con el dentista el jueves a las diez"). ' +
+        'Completá "titulo" (2 a 5 palabras, sin la fecha ni la hora), "fecha" (yyyy-MM-dd, siempre futura o de hoy) ' +
+        'y "hora" (HH:mm, 24 horas) solo si dice una hora; si no dice hora, dejala vacía. ' +
+        '"a las 5" sin aclarar es de la tarde. Si no queda claro QUÉ DÍA, poné fechaDudosa en true y no inventes la fecha.\n' +
+        '- "nada": no es ninguna de las dos o no se entiende.\n' +
+        'Si el audio mezcla las dos cosas, elegí la primera que se menciona.'
+    },
+    { inline_data: { mime_type: mime || 'audio/ogg', data: base64 } }
+  ], ESQUEMA_AUDIO_);
+  if (!r) return null;
+
+  var tipo = String(r.tipo || '').toLowerCase();
+  var out = { tipo: 'nada', transcripcion: String(r.transcripcion || '').trim() };
+  if (tipo === 'agenda') {
+    out.tipo = 'agenda';
+    out.agenda = normalizarAgendaIA_(r, hoy);
+  } else if (tipo === 'gasto') {
+    out.tipo = 'gasto';
+    out.gasto = normalizarSalidaIA_(r, categorias, hoy);   // null si no hay monto
+  }
+  return out;
+}
+
+/**
+ * Valida lo que dijo Gemini antes de agendar: si la fecha no existe, ya pasó o
+ * quedó dudosa, mejor preguntar que agendar mal. { ok, titulo, fecha, hora, motivo }.
+ */
+function normalizarAgendaIA_(r, hoy) {
+  var ahora = partesAhora_(hoy || new Date());
+  var titulo = limpiarTituloAgenda_(r.titulo || '');
+  var fecha = String(r.fecha || '').trim();
+  var m = fecha.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (r.fechaDudosa || !m || !ymdValido_(+m[1], +m[2], +m[3])) {
+    return { ok: false, titulo: titulo, motivo: 'sin-fecha' };
+  }
+  var hm = String(r.hora || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  var hora = (hm && +hm[1] <= 23 && +hm[2] <= 59) ? pad2_(+hm[1]) + ':' + hm[2] : '';
+  if (fecha < ahora.ymd || (fecha === ahora.ymd && hora && +hm[1] * 60 + +hm[2] <= ahora.min)) {
+    return { ok: false, titulo: titulo, fecha: fecha, hora: hora, motivo: 'pasado' };
+  }
+  return { ok: true, titulo: titulo, fecha: fecha, hora: hora, tieneHora: !!hora };
+}
+
+/**
+ * Un audio que responde a "✏️ Cambiar". Devuelve { transcripcion, entendido,
+ * fecha, hora, titulo } o null. Con campo "fecha" solo trae lo que el audio
+ * menciona: si dice "a las 11" y nada más, la fecha viene vacía y se conserva.
+ */
+function iaAudioACambio_(base64, mime, hoy, campo, it) {
+  if (!hayIA_()) return null;
+  var pedido = campo === 'titulo'
+    ? 'Quiere cambiar el TÍTULO. Poné el nuevo título en "titulo" (2 a 5 palabras) y entendido en true.'
+    : 'Quiere cambiar la FECHA y/u HORA. "fecha" (yyyy-MM-dd) solo si menciona un día; "hora" (HH:mm, 24 horas) ' +
+      'solo si menciona una hora; lo que no mencione, vacío. "a las 5" sin aclarar es de la tarde. ' +
+      'Entendido en true si trae al menos uno de los dos.';
+  var r = llamarGemini_([
+    {
+      text: 'Sos un asistente de agenda de alguien que vive en Argentina. Hoy es ' + hoyConDiaPrompt_(hoy) + '.\n' +
+        'El evento actual es "' + it.titulo + '", el ' + it.fecha + (it.hora ? ' a las ' + it.hora : ' sin hora') + '.\n' +
+        pedido + '\nSi el audio habla de otra cosa (por ejemplo un gasto), poné entendido en false. ' +
+        'Siempre transcribilo en "transcripcion".'
+    },
+    { inline_data: { mime_type: mime || 'audio/ogg', data: base64 } }
+  ], {
+    type: 'OBJECT',
+    properties: {
+      transcripcion: { type: 'STRING' }, entendido: { type: 'BOOLEAN' },
+      fecha: { type: 'STRING' }, hora: { type: 'STRING' }, titulo: { type: 'STRING' }
+    },
+    required: ['transcripcion', 'entendido']
+  });
+  return r || null;
+}
+
 /** Lee la foto de un ticket / comprobante. */
 function iaTicketAGasto_(base64, mime, categorias, hoy) {
   if (!hayIA_()) return null;
