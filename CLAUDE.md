@@ -254,6 +254,15 @@ Cada una costó un bug en producción. Están en orden de cuánto dolieron.
     "manana". La agenda usa `planoAgenda_`, que la pasa a mano. El parser de gastos
     no la necesita hoy; si algún día busca "mañana" ahí, acordarse.
 
+14. **Google retira modelos de Gemini sin avisar y da 404 a las cuentas nuevas.**
+    \`gemini-2.5-flash\` dejó de andar el 2026-12-05 y los audios y fotos caían en "No pude
+    procesar". El modelo se cambia con la propiedad \`GEMINI_MODEL\` del script (hoy
+    \`gemini-3.5-flash-lite\`), sin tocar código ni crear versión. \`llamarGemini_\` guarda el
+    último error en \`GEMINI_ULTIMO_ERROR\` y \`/diag\` lo muestra: mirar ahí primero, porque el
+    registro de las ejecuciones de la app web no siempre muestra nada. \`probarGemini()\` se
+    corre a mano desde el editor. Siempre con modelos del plan gratuito; el volumen de Fa es
+    mínimo y los límites no molestan.
+
 ---
 
 ## Pendientes acordados con Fa
@@ -298,7 +307,14 @@ PC. **No hacerlas sin hablarlo antes con él.**
   **Mensajes:** un texto que no es ni gasto ni agenda ahora dice "No entendí si es un gasto o un
   turno" (antes "No encontré el monto", que confundía); un audio sin resolver cuenta qué escuchó;
   Gemini caído dice "No pude procesar el audio ahora". "No encontré el monto" queda solo para fotos.
-  Cubierto en `test/test_agenda.js` con Gemini simulado.
+  **Robustez ante un modelo chico:** al desplegar, \`gemini-3.5-flash-lite\` escribió su razonamiento
+  en el título y dejó la fecha vacía. \`normalizarAgendaIA_\` ya no confía a ciegas: si la fecha no
+  cierra o el título parece un razonamiento (largo, con "fecha"/"dudosa"), usa \`parsearAgenda_\`
+  sobre la transcripción, pero solo si ahí hay un día de verdad (con solo una hora las reglas
+  inventarían hoy o mañana). Para eso el parser entiende la hora con letras ("a las diez y media",
+  \`horasEnPalabras_\`), que es como llega un audio transcripto. Cubierto en \`test/test_agenda.js\`
+  con Gemini simulado. Desplegado y probado por Fa el 2026-12-05 (backend 19): audio, Cambiar
+  por texto, fecha y hora.
 
 - **Agenda con avisos (2026-12-04).** Turnos, tareas del jardín, el service: lo que
   tenga fecha y no sea un gasto. Se lo mandás al bot ("turno dentista mañana a las
