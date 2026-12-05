@@ -6,7 +6,9 @@
 
 var GEMINI_URL_ = 'https://generativelanguage.googleapis.com/v1beta/models/';
 
-function modeloGemini_() { return getProp_('GEMINI_MODEL', 'gemini-2.5-flash'); }
+// Google da de baja modelos viejos para cuentas nuevas (2.5-flash dio 404 el 2026-12-05).
+// Si vuelve a pasar, no hace falta tocar código: propiedad GEMINI_MODEL en el script.
+function modeloGemini_() { return getProp_('GEMINI_MODEL', 'gemini-3.5-flash-lite'); }
 function hayIA_() { return !!getProp_('GEMINI_API_KEY'); }
 
 /** partes: [{text}] o [{inline_data:{mime_type,data}}]. esquema: JSON Schema (opcional). */
