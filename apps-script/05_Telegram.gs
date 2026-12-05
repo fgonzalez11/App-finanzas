@@ -146,6 +146,8 @@ function textoDiagnostico_() {
   l.push('Token: ' + (token ? '✅' : '❌ falta'));
   l.push('Chats autorizados: ' + (getProp_('TELEGRAM_CHAT_IDS') || '❌ falta'));
   l.push('Gemini: ' + (getProp_('GEMINI_API_KEY') ? '✅' : '➖ sin key'));
+  var errGem = getProp_('GEMINI_ULTIMO_ERROR');
+  if (errGem) l.push('⚠️ Último error de Gemini: ' + escHtml_(errGem));
   l.push('Clave de la app: ' + (getProp_('API_SECRET') ? '✅' : '❌ falta'));
 
   var w = infoWebhook_();

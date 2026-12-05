@@ -32,18 +32,40 @@ function llamarGemini_(partes, esquema) {
     });
     if (r.getResponseCode() !== 200) {
       Logger.log('Gemini ' + r.getResponseCode() + ': ' + r.getContentText().substring(0, 500));
+      guardarErrorGemini_('HTTP ' + r.getResponseCode() + ': ' + r.getContentText().substring(0, 300));
       return null;
     }
     var data = JSON.parse(r.getContentText());
     var txt = data.candidates && data.candidates[0] &&
       data.candidates[0].content && data.candidates[0].content.parts &&
       data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text;
-    if (!txt) return null;
-    return esquema ? JSON.parse(txt) : txt;
+    if (!txt) {
+      guardarErrorGemini_('Respondió sin texto: ' + r.getContentText().substring(0, 300));
+      return null;
+    }
+    var salida = esquema ? JSON.parse(txt) : txt;
+    guardarErrorGemini_('');
+    return salida;
   } catch (e) {
     Logger.log('Error Gemini: ' + e);
+    guardarErrorGemini_('Excepción: ' + e);
     return null;
   }
+}
+
+/**
+ * Las ejecuciones de la app web no siempre muestran el registro, así que el
+ * último error de Gemini queda guardado y lo muestra el diagnóstico.
+ */
+function guardarErrorGemini_(msg) {
+  try { setProp_('GEMINI_ULTIMO_ERROR', msg ? Utilities.formatDate(new Date(), ZONA, 'dd/MM HH:mm') + ' · ' + msg : ''); }
+  catch (e) { /* un registro que falla no puede tirar abajo el bot */ }
+}
+
+/** Para correr a mano desde el editor: prueba la key y el modelo con una frase corta. */
+function probarGemini() {
+  var r = llamarGemini_([{ text: 'Respondé solo con la palabra: ok' }]);
+  Logger.log(r ? 'Gemini anda: ' + r : 'Gemini NO anda. ' + getProp_('GEMINI_ULTIMO_ERROR', '(sin detalle)'));
 }
 
 var ESQUEMA_GASTO_ = {
