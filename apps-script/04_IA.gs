@@ -136,8 +136,8 @@ function iaAudioAGasto_(base64, mime, categorias, hoy) {
 var ESQUEMA_AUDIO_ = {
   type: 'OBJECT',
   properties: {
-    tipo: { type: 'STRING' },             // gasto | agenda | nada
-    transcripcion: { type: 'STRING' },
+    tipo: { type: 'STRING', description: 'Solo una de estas palabras: gasto, agenda o nada' },
+    transcripcion: { type: 'STRING', description: 'Lo que dice el audio, textual y nada más' },
     monto: { type: 'NUMBER' },
     moneda: { type: 'STRING' },
     fecha: { type: 'STRING' },
@@ -147,9 +147,9 @@ var ESQUEMA_AUDIO_ = {
     esIngreso: { type: 'BOOLEAN' },
     persona: { type: 'STRING' },
     cuotas: { type: 'INTEGER' },
-    titulo: { type: 'STRING' },           // agenda
-    hora: { type: 'STRING' },             // agenda, HH:mm
-    fechaDudosa: { type: 'BOOLEAN' }      // agenda: no quedó claro qué día
+    titulo: { type: 'STRING', description: 'Agenda: el motivo en 2 a 5 palabras. Sin fecha, sin hora, sin explicaciones ni razonamiento' },
+    hora: { type: 'STRING', description: 'Agenda: HH:mm en 24 horas, o vacío si no dice hora' },
+    fechaDudosa: { type: 'BOOLEAN', description: 'Agenda: true solo si de verdad no se puede saber qué día es' }
   },
   required: ['tipo', 'transcripcion']
 };
@@ -204,10 +204,23 @@ function iaAudioAMensaje_(base64, mime, categorias, hoy) {
 function normalizarAgendaIA_(r, hoy) {
   var ahora = partesAhora_(hoy || new Date());
   var titulo = limpiarTituloAgenda_(r.titulo || '');
+  // Un modelo chico a veces escribe su razonamiento en el título. Si no parece un título, no se usa.
+  var tituloRaro = titulo.length > 60 || titulo.split(/\s+/).length > 8 || /\d{4}-\d{2}-\d{2}|fecha|dudos/i.test(titulo);
   var fecha = String(r.fecha || '').trim();
   var m = fecha.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (r.fechaDudosa || !m || !ymdValido_(+m[1], +m[2], +m[3])) {
-    return { ok: false, titulo: titulo, motivo: 'sin-fecha' };
+  var geminiCerro = !r.fechaDudosa && m && ymdValido_(+m[1], +m[2], +m[3]);
+
+  // Respaldo: las reglas de siempre sobre lo que Gemini transcribió. Entienden "mañana",
+  // "el jueves a las diez", "21 horas", y no dependen de que el modelo cierre bien el JSON.
+  if (!geminiCerro || tituloRaro) {
+    var p = parsearAgenda_(r.transcripcion || '', hoy);
+    // Solo si la transcripción trae un día de verdad: con solo una hora, las reglas inventarían hoy o mañana.
+    if (p.ok && p.tieneFecha) {
+      if (!geminiCerro) return { ok: true, titulo: p.titulo, fecha: p.fecha, hora: p.hora, tieneHora: !!p.hora, deRespaldo: true };
+      titulo = p.titulo;
+    }
+    if (!geminiCerro) return { ok: false, titulo: tituloRaro ? 'Recordatorio' : titulo, motivo: 'sin-fecha' };
+    if (tituloRaro) titulo = limpiarTituloAgenda_(titulo.split(/\s+/).slice(0, 5).join(' '));
   }
   var hm = String(r.hora || '').trim().match(/^(\d{1,2}):(\d{2})$/);
   var hora = (hm && +hm[1] <= 23 && +hm[2] <= 59) ? pad2_(+hm[1]) + ':' + hm[2] : '';

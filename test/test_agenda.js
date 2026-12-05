@@ -51,7 +51,13 @@ const casos = [
   ['vuelo mañana 12am', '2026-12-05', '00:00', 'Vuelo'],
   ['pediatra mañana 10 de la mañana', '2026-12-05', '10:00', 'Pediatra'],
   ['pediatra mañana 4 de la tarde', '2026-12-05', '16:00', 'Pediatra'],
-  ['3 amigos mañana', '2026-12-05', '', '3 amigos']                  // "am" dentro de una palabra no es una hora
+  ['3 amigos mañana', '2026-12-05', '', '3 amigos'],
+  // la hora dicha con letras (así llega la transcripción de un audio)
+  ['turno con el dentista el jueves a las diez', '2026-12-10', '10:00', 'Turno con el dentista'],
+  ['dentista mañana a las diez y media', '2026-12-05', '10:30', 'Dentista'],
+  ['reunión mañana a las tres de la tarde', '2026-12-05', '15:00', 'Reunión'],
+  ['mañana a las veinte llamar a mamá', '2026-12-05', '20:00', 'Llamar a mamá'],
+  ['dos amigos vienen mañana', '2026-12-05', '', 'Dos amigos vienen']          // "dos" solo no es una hora                  // "am" dentro de una palabra no es una hora
 ];
 casos.forEach(([texto, fecha, hora, titulo]) => {
   const a = parsearAgenda_(texto, HOY);
@@ -299,6 +305,27 @@ const movAntes = hojaMov_().getLastRow(), agAntes2 = leerAgenda_().length;
 post(audio(920003));
 chequear('se carga como gasto', hojaMov_().getLastRow() === movAntes + 1 && leerAgenda_().length === agAntes2);
 chequear('con la confirmación de siempre (🎤 y botones de gasto)', /^🎤/.test(ultimo().text) && /del:/.test(cuerpoDe(ultimo())), ultimo().text.split('\n')[0]);
+
+console.log('\n=== AUDIO: EL MODELO SE ENREDA (caso real del 5/12) ===');
+const agAntes5 = leerAgenda_().length;
+respuestaGemini = { tipo: 'agenda', transcripcion: 'turno de dentista mañana 21 horas',
+  titulo: 'Turno de dentista A las 21 00hs de mañana sabado 2026-12-05 o domingo 2026-12-06 con fecha dudosa porque no aclara si es hoy a las 21 o mañana domingo',
+  fecha: '', hora: '', fechaDudosa: false };
+post(audio(920020));
+let enredo = leerAgenda_().slice(-1)[0];
+chequear('igual agenda, con el parser de respaldo sobre la transcripción', leerAgenda_().length === agAntes5 + 1 &&
+  enredo.fecha === manana() && enredo.hora === '21:00', JSON.stringify(enredo));
+chequear('y con un título limpio, no el razonamiento del modelo', enredo.titulo === 'Turno de dentista', enredo.titulo);
+respuestaGemini = { tipo: 'agenda', transcripcion: 'dentista el jueves a las diez', titulo: 'Dentista. La fecha es 2026-12-10 y no es dudosa porque dijo jueves y hoy es sabado',
+  fecha: proxJueves, hora: '10:00' };
+post(audio(920021));
+enredo = leerAgenda_().slice(-1)[0];
+chequear('si la fecha viene bien pero el título es un enredo, usa el título de las reglas', enredo.fecha === proxJueves && enredo.titulo === 'Dentista', enredo.titulo);
+respuestaGemini = { tipo: 'agenda', transcripcion: 'tengo que ir a ver a alguien', titulo: 'Fecha dudosa porque no dice cuándo', fecha: '', hora: '', fechaDudosa: true };
+const agAntes6 = leerAgenda_().length;
+post(audio(920022));
+chequear('si ni Gemini ni las reglas encuentran el día, pregunta', leerAgenda_().length === agAntes6 && /no me quedó claro qué día/.test(ultimo().text));
+chequear('y no repite el razonamiento del modelo como si fuera el título', !/Fecha dudosa porque/.test(ultimo().text));
 
 console.log('\n=== AUDIO: FECHA DUDOSA, PASADA, INEXISTENTE ===');
 const agAntes3 = leerAgenda_().length;

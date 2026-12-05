@@ -111,6 +111,21 @@ function sacarDe_(c, m) {
   c.p = planoAgenda_(c.t);
 }
 
+var HORAS_EN_PALABRAS_ = { una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9,
+  diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18,
+  diecinueve: 19, veinte: 20, veintiuna: 21, veintiun: 21, veintiuno: 21, veintidos: 22, veintitres: 23 };
+
+/**
+ * "a las diez" -> "a las 10". En un audio la hora llega escrita con letras. Solo se
+ * toca después de "a la(s)", para no convertir "dos amigos" ni "un turno" en números.
+ */
+function horasEnPalabras_(texto) {
+  return String(texto).replace(/\b(a\s+la?s?\s+)([a-záéíóú]+)\b/gi, function (todo, pre, palabra) {
+    var n = HORAS_EN_PALABRAS_[planoAgenda_(palabra)];
+    return n === undefined ? todo : pre + n;
+  });
+}
+
 /** { hh, mm } o null. Saca la hora del texto si la encuentra. */
 function extraerHoraAgenda_(c) {
   var m, hh, mm = 0, periodo = '';
@@ -224,7 +239,7 @@ function limpiarTituloAgenda_(t) {
  * ok es false si no hay ninguna pista de cuándo, o si es algo que ya pasó.
  */
 function parsearAgenda_(texto, hoy) {
-  var crudo = String(texto || '').trim();
+  var crudo = horasEnPalabras_(String(texto || '').trim());
   if (!crudo) return { ok: false };
   var c = nuevoTexto_(crudo);
   var ahora = partesAhora_(hoy || new Date());
