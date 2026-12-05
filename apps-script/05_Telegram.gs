@@ -146,6 +146,8 @@ function textoDiagnostico_() {
   l.push('Token: ' + (token ? '✅' : '❌ falta'));
   l.push('Chats autorizados: ' + (getProp_('TELEGRAM_CHAT_IDS') || '❌ falta'));
   l.push('Gemini: ' + (getProp_('GEMINI_API_KEY') ? '✅' : '➖ sin key'));
+  var errGem = getProp_('GEMINI_ULTIMO_ERROR');
+  if (errGem) l.push('⚠️ Último error de Gemini: ' + escHtml_(errGem));
   l.push('Clave de la app: ' + (getProp_('API_SECRET') ? '✅' : '❌ falta'));
 
   var w = infoWebhook_();
@@ -212,7 +214,12 @@ function manejarUpdate_(update) {
   var categorias = leerCategorias_();
   var hoy = new Date();
 
-  if (msg.text && msg.text.charAt(0) === '/') return manejarComando_(chatId, msg.text, categorias);
+  if (msg.text && msg.text.charAt(0) === '/') { olvidarCambioAgenda_(chatId); return manejarComando_(chatId, msg.text, categorias); }
+
+  // Si venía de tocar ✏️ Cambiar, este mensaje es el cambio. Si no se puede leer
+  // como cambio, sigue su camino normal: ante la duda, que el gasto se cargue.
+  try { if (manejarCambioPendiente_(chatId, msg, hoy)) return; }
+  catch (eCa) { Logger.log('agenda cambiar: ' + eCa); }
 
   // Agenda antes que gasto: "turno dentista jueves 15 a las 10:30" tiene números
   // que el parser de gastos tomaría por plata. Si algo falla al detectar, seguimos
@@ -236,7 +243,22 @@ function manejarUpdate_(update) {
     if (!hayIA_()) { tgEnviar_(chatId, 'Para audios necesito la API key de Gemini. Cargala desde el menú de la planilla.'); return; }
     var arch = tgDescargar_(a.file_id);
     if (!arch) { tgEnviar_(chatId, 'No pude bajar el audio 😕'); return; }
-    g = iaAudioAGasto_(arch.base64, a.mime_type || 'audio/ogg', categorias, hoy);
+    // Una sola llamada decide si es un gasto o algo para agendar.
+    var r = iaAudioAMensaje_(arch.base64, a.mime_type || 'audio/ogg', categorias, hoy);
+    if (!r) {
+      tgEnviar_(chatId, 'No pude procesar el audio ahora 😕 Probá de nuevo o escribilo.');
+      return;
+    }
+    if (r.tipo === 'agenda') {
+      if (r.agenda.ok) return manejarAgenda_(chatId, r.agenda, hoy, r.transcripcion);
+      tgEnviar_(chatId, textoAudioAgendaSinCerrar_(r.agenda, r.transcripcion));
+      return;
+    }
+    if (r.tipo !== 'gasto' || !r.gasto) {
+      tgEnviar_(chatId, textoAudioNoEntendido_(r.transcripcion));
+      return;
+    }
+    g = r.gasto;
     aviso = '🎤 ';
   } else if (msg.photo || (msg.document && /^image\//.test(msg.document.mime_type || ''))) {
     if (!hayIA_()) { tgEnviar_(chatId, 'Para fotos necesito la API key de Gemini. Cargala desde el menú de la planilla.'); return; }
@@ -260,10 +282,17 @@ function manejarUpdate_(update) {
     catch (eAy) { Logger.log('agenda: ' + eAy); }
     if (ayudaAgenda) { tgEnviar_(chatId, ayudaAgenda); return; }
 
-    tgEnviar_(chatId,
-      'No encontré el monto 🤔\n\nProbá algo tipo:\n' +
-      '<code>2500 nafta</code>\n<code>ayer 1.200 la anonima con débito</code>\n' +
-      '<code>12/08 cuota noe 1.271.333</code>');
+    if (msg.text) {
+      // Puede ser un gasto sin monto o un turno sin fecha: no sabemos cuál, así que lo decimos.
+      tgEnviar_(chatId,
+        'No entendí si es un gasto o un turno 🤔\n\nProbá algo tipo:\n' +
+        '<code>2500 nafta</code>\n<code>ayer 1.200 la anonima con débito</code>\n' +
+        '<code>12/08 cuota noe 1.271.333</code>\n<code>turno dentista mañana a las 10:30</code>');
+    } else {
+      tgEnviar_(chatId,
+        'No encontré el monto 🤔\n\nProbá con una foto donde se vea el total, o escribilo:\n' +
+        '<code>2500 nafta</code>');
+    }
     return;
   }
 
@@ -392,7 +421,7 @@ function manejarCallback_(cb) {
   var partes = String(cb.data || '').split(':');
   var accion = partes[0], id = partes[1];
 
-  if (accion === 'agx' || accion === 'agl') return manejarCallbackAgenda_(cb, accion, id);
+  if (/^ag[xlcfvt]$/.test(accion)) return manejarCallbackAgenda_(cb, accion, id);
 
   if (accion === 'rc' || accion === 'ro' || accion === 'rx') {
     if (manejarCallbackRecordatorio_(cb, accion, partes)) return;

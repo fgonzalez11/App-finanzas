@@ -111,6 +111,21 @@ function sacarDe_(c, m) {
   c.p = planoAgenda_(c.t);
 }
 
+var HORAS_EN_PALABRAS_ = { una: 1, un: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9,
+  diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18,
+  diecinueve: 19, veinte: 20, veintiuna: 21, veintiun: 21, veintiuno: 21, veintidos: 22, veintitres: 23 };
+
+/**
+ * "a las diez" -> "a las 10". En un audio la hora llega escrita con letras. Solo se
+ * toca después de "a la(s)", para no convertir "dos amigos" ni "un turno" en números.
+ */
+function horasEnPalabras_(texto) {
+  return String(texto).replace(/\b(a\s+la?s?\s+)([a-záéíóú]+)\b/gi, function (todo, pre, palabra) {
+    var n = HORAS_EN_PALABRAS_[planoAgenda_(palabra)];
+    return n === undefined ? todo : pre + n;
+  });
+}
+
 /** { hh, mm } o null. Saca la hora del texto si la encuentra. */
 function extraerHoraAgenda_(c) {
   var m, hh, mm = 0, periodo = '';
@@ -224,7 +239,7 @@ function limpiarTituloAgenda_(t) {
  * ok es false si no hay ninguna pista de cuándo, o si es algo que ya pasó.
  */
 function parsearAgenda_(texto, hoy) {
-  var crudo = String(texto || '').trim();
+  var crudo = horasEnPalabras_(String(texto || '').trim());
   if (!crudo) return { ok: false };
   var c = nuevoTexto_(crudo);
   var ahora = partesAhora_(hoy || new Date());
@@ -240,6 +255,7 @@ function parsearAgenda_(texto, hoy) {
   if (fecha === 'PASADO') return { ok: false, pasado: true };
   if (!fecha && !hora) return { ok: false };
 
+  var tieneFecha = !!fecha;   // al cambiar un evento, "a las 11" no mueve el día
   if (!fecha) {
     // Solo la hora: si todavía no pasó es hoy; si ya pasó, mañana.
     fecha = (hora.hh * 60 + hora.mm > ahora.min) ? ahora.ymd : sumarDias_(ahora.ymd, 1);
@@ -251,6 +267,7 @@ function parsearAgenda_(texto, hoy) {
     fecha: fecha,
     hora: hora ? pad2_(hora.hh) + ':' + pad2_(hora.mm) : '',
     tieneHora: !!hora,
+    tieneFecha: tieneFecha,
     verbo: verbo
   };
 }
@@ -426,15 +443,21 @@ function lineaCuandoAgenda_(it, ahora) {
   return '🗓 ' + etiquetaDiaAgenda_(it.fecha, ahora) + (it.hora ? ' · 🕙 ' + it.hora : ' · sin hora');
 }
 
-function textoAgendado_(it, ahora) {
+/** entendi: lo que escuchó en un audio; encabezado: 'Agendado' o 'Cambiado'. */
+function textoAgendado_(it, ahora, entendi, encabezado) {
   var avisoTg = it.hora
     ? '🔔 Te aviso por acá 1 hora antes.'
     : '🔔 Te aviso por acá a las 9:00 de ese día.';
-  return '📅 <b>Agendado</b>\n<b>' + escHtml_(it.titulo) + '</b>\n' + lineaCuandoAgenda_(it, ahora) + '\n\n' + avisoTg;
+  return (entendi ? '🎤 <i>Entendí: «' + escHtml_(entendi) + '»</i>\n\n' : '') +
+    '📅 <b>' + (encabezado || 'Agendado') + '</b>\n<b>' + escHtml_(it.titulo) + '</b>\n' +
+    lineaCuandoAgenda_(it, ahora) + '\n\n' + avisoTg;
 }
 
 function tecladoAgendado_(id) {
-  return [[{ text: '🗑 Cancelar', callback_data: 'agx:' + id }]];
+  return [[
+    { text: '✏️ Cambiar', callback_data: 'agc:' + id },
+    { text: '🗑 Cancelar', callback_data: 'agx:' + id }
+  ]];
 }
 
 /** Lo próximo, en orden. Hoy cuenta aunque la hora ya haya pasado. */
@@ -466,10 +489,10 @@ function tecladoListaAgenda_(lista) {
 // -------------------------------------------------------------- Telegram
 
 /** Un mensaje que ya sabemos que es agenda. Guarda, confirma y recién después toca Calendar. */
-function manejarAgenda_(chatId, a, hoy) {
+function manejarAgenda_(chatId, a, hoy, entendi) {
   var ahora = partesAhora_(hoy || new Date());
   var it = agregarAgenda_(a);
-  tgEnviar_(chatId, textoAgendado_(it, ahora), tecladoAgendado_(it.id));
+  tgEnviar_(chatId, textoAgendado_(it, ahora, entendi), tecladoAgendado_(it.id));
 
   // Calendar va después de contestar: tarda, y si Telegram no recibe respuesta reintenta.
   // Si falla (por ejemplo, falta autorizar), la agenda y los avisos de acá siguen andando.
@@ -485,17 +508,189 @@ function manejarAgenda_(chatId, a, hoy) {
 
 function manejarCallbackAgenda_(cb, accion, id) {
   var chatId = cb.message.chat.id;
-  var it = cancelarAgenda_(id);
-  if (!it) { tgResponderCallback_(cb.id, 'Ya no está'); return true; }
-  tgResponderCallback_(cb.id, 'Cancelado');
-  if (accion === 'agx') {
-    tgEditar_(chatId, cb.message.message_id, '🗑 <s>' + escHtml_(it.titulo) + '</s> — cancelado', []);
-  } else {
-    var ahora = partesAhora_(new Date());
-    var lista = proximasAgenda_(ahora, 10);
-    tgEditar_(chatId, cb.message.message_id, textoListaAgenda_(lista, ahora), tecladoListaAgenda_(lista));
+  var ahora = partesAhora_(new Date());
+
+  if (accion === 'agx' || accion === 'agl') {
+    var it = cancelarAgenda_(id);
+    if (!it) { tgResponderCallback_(cb.id, 'Ya no está'); return true; }
+    olvidarCambioAgenda_(chatId);
+    tgResponderCallback_(cb.id, 'Cancelado');
+    if (accion === 'agx') {
+      tgEditar_(chatId, cb.message.message_id, '🗑 <s>' + escHtml_(it.titulo) + '</s> — cancelado', []);
+    } else {
+      var lista = proximasAgenda_(ahora, 10);
+      tgEditar_(chatId, cb.message.message_id, textoListaAgenda_(lista, ahora), tecladoListaAgenda_(lista));
+    }
+    return true;
+  }
+
+  // Cambiar: menú, elegir qué, o volver atrás.
+  var ev = agendaPorId_(id);
+  if (!ev || ev.estado !== 'activo') { tgResponderCallback_(cb.id, 'Ya no está'); return true; }
+
+  if (accion === 'agc') {
+    tgResponderCallback_(cb.id, '');
+    tgEditar_(chatId, cb.message.message_id, textoAgendado_(ev, ahora) + '\n\n<b>¿Qué querés cambiar?</b>', [
+      [{ text: '📅 Fecha / hora', callback_data: 'agf:' + id }, { text: '📝 Título', callback_data: 'agt:' + id }],
+      [{ text: '✖ Dejar así', callback_data: 'agv:' + id }]
+    ]);
+  } else if (accion === 'agv') {
+    olvidarCambioAgenda_(chatId);
+    tgResponderCallback_(cb.id, 'Listo, queda así');
+    tgEditar_(chatId, cb.message.message_id, textoAgendado_(ev, ahora), tecladoAgendado_(id));
+  } else if (accion === 'agf' || accion === 'agt') {
+    var campo = accion === 'agf' ? 'fecha' : 'titulo';
+    recordarCambioAgenda_(chatId, { id: id, campo: campo, msgId: cb.message.message_id });
+    tgResponderCallback_(cb.id, '');
+    tgEditar_(chatId, cb.message.message_id, textoAgendado_(ev, ahora) + '\n\n' + (campo === 'fecha'
+      ? '📅 <b>¿Para cuándo?</b> Escribime o mandame un audio. Por ejemplo: <code>el viernes a las 11</code>'
+      : '📝 <b>¿Cómo se llama?</b> Escribime o mandame un audio con el título nuevo.'),
+      [[{ text: '✖ Dejar así', callback_data: 'agv:' + id }]]);
   }
   return true;
+}
+
+// ----------------------------------------------------------------- cambiar
+
+/**
+ * Tras tocar ✏️ Cambiar, el próximo mensaje (texto o voz) es el cambio. Se
+ * recuerda 10 minutos en el caché del script: ahí vence solo y no ensucia las Propiedades.
+ */
+var AGENDA_CAMBIO_SEG_ = 600;
+function clavePendienteAgenda_(chatId) { return 'agcambio:' + chatId; }
+function recordarCambioAgenda_(chatId, p) {
+  CacheService.getScriptCache().put(clavePendienteAgenda_(chatId), JSON.stringify(p), AGENDA_CAMBIO_SEG_);
+}
+function olvidarCambioAgenda_(chatId) { CacheService.getScriptCache().remove(clavePendienteAgenda_(chatId)); }
+function cambioPendienteAgenda_(chatId) {
+  try {
+    var v = CacheService.getScriptCache().get(clavePendienteAgenda_(chatId));
+    return v ? JSON.parse(v) : null;
+  } catch (e) { return null; }
+}
+
+/** Escribe el cambio en la hoja y deja el aviso de Telegram listo para volver a salir. */
+function modificarAgenda_(id, cambios) {
+  var it = agendaPorId_(id);
+  if (!it || it.estado !== 'activo') return null;
+  var h = hojaAgenda_();
+  if (cambios.fecha !== undefined) h.getRange(it.fila, COLA.FECHA).setValue(cambios.fecha);
+  if (cambios.hora !== undefined) h.getRange(it.fila, COLA.HORA).setValue(cambios.hora);
+  if (cambios.titulo !== undefined) h.getRange(it.fila, COLA.TITULO).setValue(cambios.titulo);
+  // Si ya había avisado (o lo había dado por vencido), con la fecha nueva corresponde avisar de nuevo.
+  h.getRange(it.fila, COLA.AVISADO).setValue('');
+  return agendaPorId_(id);
+}
+
+/** Se borra el evento viejo y se crea el nuevo: así no queda ninguno huérfano ni duplicado. */
+function sincronizarEventoAgenda_(it) {
+  if (it.evento) {
+    try {
+      var viejo = calendarioAgenda_().getEventById(it.evento);
+      if (viejo) viejo.deleteEvent();
+    } catch (e) { Logger.log('No pude borrar el evento viejo: ' + e); }
+  }
+  var eventoId = crearEventoAgenda_(it);
+  hojaAgenda_().getRange(it.fila, COLA.EVENTO).setValue(eventoId);
+}
+
+/** Aplica el cambio ya resuelto, avisa y deja Calendar para el final. */
+function aplicarCambioAgenda_(chatId, pend, cambios, hoy, entendi) {
+  var it = modificarAgenda_(pend.id, cambios);
+  olvidarCambioAgenda_(chatId);
+  if (!it) { tgEnviar_(chatId, 'Ese evento ya no está.'); return; }
+  var ahora = partesAhora_(hoy || new Date());
+  tgEnviar_(chatId, textoAgendado_(it, ahora, entendi, 'Cambiado'), tecladoAgendado_(it.id));
+  // El mensaje viejo ya no tiene que tener botones: dos Cancelar para lo mismo confunden.
+  try { tgEditar_(chatId, pend.msgId, '✏️ <s>' + escHtml_(it.titulo) + '</s> — cambiado', []); } catch (e) {}
+  try { sincronizarEventoAgenda_(it); }
+  catch (e2) {
+    Logger.log('Calendar: ' + e2);
+    tgEnviar_(chatId, '⚠️ No pude actualizar el evento en Google Calendar. El aviso por acá sí te llega.');
+  }
+}
+
+/**
+ * De lo que se dijo a lo que hay que escribir en la hoja. Lo que no se mencionó
+ * no se toca: pidió solo un día, la hora se conserva; pidió solo una hora, el día.
+ */
+function cambiosParaAgenda_(campo, d) {
+  if (campo === 'titulo') {
+    var t = String(d.titulo || '').trim();
+    return t ? { titulo: t.charAt(0).toUpperCase() + t.substring(1) } : null;
+  }
+  if (!d.fecha && !d.hora) return null;
+  var c = {};
+  if (d.fecha) c.fecha = d.fecha;
+  if (d.hora) c.hora = d.hora;
+  return c;
+}
+
+/**
+ * ¿Este mensaje responde a un "✏️ Cambiar" pendiente? Devuelve true si lo
+ * consumió. Si no se puede leer como cambio, devuelve false y limpia el
+ * pendiente: el mensaje sigue su camino normal (que un gasto nunca se pierda).
+ */
+function manejarCambioPendiente_(chatId, msg, hoy) {
+  var pend = cambioPendienteAgenda_(chatId);
+  if (!pend) return false;
+  var it = agendaPorId_(pend.id);
+  if (!it || it.estado !== 'activo') { olvidarCambioAgenda_(chatId); return false; }
+
+  var datos = null, entendi = '';
+  if (msg.text) {
+    if (pend.campo === 'titulo') {
+      datos = { titulo: msg.text };
+    } else {
+      var a = parsearAgenda_(msg.text, hoy);
+      if (a.pasado) { tgEnviar_(chatId, 'Esa fecha ya pasó 🤔 Decime una de hoy en adelante.'); return true; }
+      if (a.ok) datos = { fecha: a.tieneFecha ? a.fecha : '', hora: a.tieneHora ? a.hora : '' };
+    }
+  } else if (msg.voice || msg.audio) {
+    if (!hayIA_()) return false;
+    var f = msg.voice || msg.audio;
+    var arch = tgDescargar_(f.file_id);
+    if (!arch) { tgEnviar_(chatId, 'No pude bajar el audio 😕'); return true; }
+    var r = iaAudioACambio_(arch.base64, f.mime_type || 'audio/ogg', hoy, pend.campo, it);
+    if (r && r.entendido) {
+      entendi = String(r.transcripcion || '').trim();
+      datos = { fecha: '', hora: '', titulo: r.titulo };
+      var ahora = partesAhora_(hoy || new Date());
+      var m = String(r.fecha || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m && ymdValido_(+m[1], +m[2], +m[3])) datos.fecha = r.fecha;
+      var hm = String(r.hora || '').match(/^(\d{1,2}):(\d{2})$/);
+      if (hm && +hm[1] <= 23 && +hm[2] <= 59) datos.hora = pad2_(+hm[1]) + ':' + hm[2];
+      if (pend.campo === 'fecha' && (datos.fecha || it.fecha) < ahora.ymd) {
+        tgEnviar_(chatId, '🎤 <i>Entendí: «' + escHtml_(entendi) + '»</i>\n\nEsa fecha ya pasó 🤔 Decime una de hoy en adelante.');
+        return true;
+      }
+    }
+  }
+
+  var cambios = datos ? cambiosParaAgenda_(pend.campo, datos) : null;
+  if (!cambios) { olvidarCambioAgenda_(chatId); return false; }
+  aplicarCambioAgenda_(chatId, pend, cambios, hoy, entendi);
+  return true;
+}
+
+// ------------------------------------------------------- audio: sin cerrar
+
+/** Un audio que no se pudo convertir en gasto ni en agenda. Cuenta qué se escuchó. */
+function textoAudioNoEntendido_(transcripcion) {
+  return (transcripcion ? '🎤 <i>Entendí: «' + escHtml_(transcripcion) + '»</i>\n\n' : '') +
+    'No pude sacar de ahí un gasto ni un turno 🤔\n\nProbá diciendo, por ejemplo:\n' +
+    '<code>2500 de nafta</code>\n<code>turno con el dentista el jueves a las diez</code>';
+}
+
+/** Es agenda pero falta cerrar la fecha: preguntar, no agendar a ciegas. */
+function textoAudioAgendaSinCerrar_(ag, transcripcion) {
+  var ahora = partesAhora_(new Date());
+  var que = ag.titulo && ag.titulo !== 'Recordatorio' ? ' <b>' + escHtml_(ag.titulo) + '</b>' : '';
+  return '🎤 <i>Entendí: «' + escHtml_(transcripcion) + '»</i>\n\n' +
+    (ag.motivo === 'pasado'
+      ? '📅 Parece un turno' + que + ', pero esa fecha (' + etiquetaDiaAgenda_(ag.fecha, ahora) + ') ya pasó.'
+      : '📅 Parece un turno' + que + ', pero no me quedó claro qué día.') +
+    '\n\nDecímelo de nuevo con el día, por ejemplo:\n<code>turno con el dentista el jueves a las diez</code>';
 }
 
 function comandoAgenda_(chatId) {

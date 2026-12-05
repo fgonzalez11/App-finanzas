@@ -51,7 +51,13 @@ const casos = [
   ['vuelo mañana 12am', '2026-12-05', '00:00', 'Vuelo'],
   ['pediatra mañana 10 de la mañana', '2026-12-05', '10:00', 'Pediatra'],
   ['pediatra mañana 4 de la tarde', '2026-12-05', '16:00', 'Pediatra'],
-  ['3 amigos mañana', '2026-12-05', '', '3 amigos']                  // "am" dentro de una palabra no es una hora
+  ['3 amigos mañana', '2026-12-05', '', '3 amigos'],
+  // la hora dicha con letras (así llega la transcripción de un audio)
+  ['turno con el dentista el jueves a las diez', '2026-12-10', '10:00', 'Turno con el dentista'],
+  ['dentista mañana a las diez y media', '2026-12-05', '10:30', 'Dentista'],
+  ['reunión mañana a las tres de la tarde', '2026-12-05', '15:00', 'Reunión'],
+  ['mañana a las veinte llamar a mamá', '2026-12-05', '20:00', 'Llamar a mamá'],
+  ['dos amigos vienen mañana', '2026-12-05', '', 'Dos amigos vienen']          // "dos" solo no es una hora                  // "am" dentro de una palabra no es una hora
 ];
 casos.forEach(([texto, fecha, hora, titulo]) => {
   const a = parsearAgenda_(texto, HOY);
@@ -155,7 +161,9 @@ chequear('explica que parece una agenda, en vez de "no encontré el monto"',
 chequear('dice qué entendió', /Turno 2do piso/.test(ayuda.text));
 resetStats();
 post(update(909997, 'qué onda'));
-chequear('un texto cualquiera sigue contestando lo de siempre', /No encontré el monto/.test(mensajes().slice(-1)[0].text));
+chequear('un texto que no es ni gasto ni turno nombra las dos cosas',
+  /No entendí si es un gasto o un turno/.test(mensajes().slice(-1)[0].text) &&
+  /turno dentista/.test(mensajes().slice(-1)[0].text) && /2500 nafta/.test(mensajes().slice(-1)[0].text));
 
 console.log('\n=== LOS GASTOS SIGUEN IGUAL ===');
 const antes = hojaMov_().getLastRow(), agAntes = leerAgenda_().length;
@@ -239,6 +247,240 @@ chequear('confirma igual y después avisa del problema',
   msjs.length === 2 && /Agendado/.test(msjs[0].text) && /No pude crear el evento/.test(msjs[1].text));
 chequear('y el aviso por Telegram sigue funcionando',
   revisarAgenda_(new Date(inicioMsDeAgenda_(leerAgenda_().slice(-1)[0]) - 30 * 60000)) === 1);
+
+/* ------------------------------------------------- audio y botón Cambiar */
+// Gemini simulado: contestamos lo que le pidamos, sin red. Lo demás sigue igual que el shim.
+const fetchOriginal = UrlFetchApp.fetch;
+let respuestaGemini = null, llamadasGemini = 0, ultimoPromptGemini = '';
+UrlFetchApp.fetch = function (url, opts) {
+  if (/generativelanguage/.test(url)) {
+    llamadasGemini++;
+    ultimoPromptGemini = opts && opts.payload ? opts.payload : '';
+    stats.fetch.push({ url, payload: opts && opts.payload });
+    const txt = respuestaGemini === 'caido' ? null : JSON.stringify(respuestaGemini);
+    return {
+      getResponseCode: () => (txt ? 200 : 500),
+      getContentText: () => (txt ? JSON.stringify({ candidates: [{ content: { parts: [{ text: txt }] } }] }) : 'error')
+    };
+  }
+  return fetchOriginal(url, opts);
+};
+setProp_('GEMINI_API_KEY', 'k');
+function audio(updateId) {
+  return { update_id: updateId, message: { message_id: updateId, chat: { id: 12345 }, voice: { file_id: 'f' + updateId, mime_type: 'audio/ogg' } } };
+}
+const ultimo = () => mensajes().slice(-1)[0];
+const cuerpoDe = m => JSON.stringify(m.reply_markup || '');
+const proxJueves = (() => { let d = sumarDias_(ahoraP().ymd, 1); while (diaSemanaDe_(d) !== 4) d = sumarDias_(d, 1); return d; })();
+
+console.log('\n=== AUDIO: UN TURNO ===');
+resetStats(); llamadasGemini = 0;
+respuestaGemini = { tipo: 'agenda', transcripcion: 'turno con el dentista el jueves a las diez', titulo: 'Turno con el dentista', fecha: proxJueves, hora: '10:00' };
+let nAgA = leerAgenda_().length, nMovA = hojaMov_().getLastRow();
+post(audio(920001));
+let nuevoAg = leerAgenda_().slice(-1)[0];
+chequear('se agenda con la fecha y la hora que dijo', leerAgenda_().length === nAgA + 1 &&
+  nuevoAg.fecha === proxJueves && nuevoAg.hora === '10:00' && nuevoAg.titulo === 'Turno con el dentista', JSON.stringify(nuevoAg));
+chequear('no carga ningún gasto', hojaMov_().getLastRow() === nMovA);
+chequear('hace UNA sola llamada a Gemini (si el bot tarda, Telegram reintenta)', llamadasGemini === 1, llamadasGemini + ' llamadas');
+chequear('le pasa el día de la semana de hoy, para entender "el jueves"',
+  new RegExp(DIAS_LARGOS_[diaSemanaDe_(ahoraP().ymd)] + ' ' + ahoraP().ymd).test(ultimoPromptGemini));
+chequear('muestra lo que entendió y trae Cambiar y Cancelar',
+  /Entendí: «turno con el dentista el jueves a las diez»/.test(ultimo().text) && /Agendado/.test(ultimo().text) &&
+  cuerpoDe(ultimo()).indexOf('agc:' + nuevoAg.id) >= 0 && cuerpoDe(ultimo()).indexOf('agx:' + nuevoAg.id) >= 0, ultimo().text.split('\n')[0]);
+chequear('crea el evento en Calendar', calendario.eventos.some(e => e.getId() === nuevoAg.evento && !e.borrado));
+const nA2 = leerAgenda_().length;
+for (let i = 0; i < 3; i++) post(audio(920001));
+chequear('el mismo audio reintentado no duplica', leerAgenda_().length === nA2);
+
+console.log('\n=== AUDIO: SIN HORA ===');
+respuestaGemini = { tipo: 'agenda', transcripcion: 'el viernes tengo que ir al banco', titulo: 'Ir al banco', fecha: sumarDias_(ahoraP().ymd, 3), hora: '' };
+post(audio(920002));
+nuevoAg = leerAgenda_().slice(-1)[0];
+chequear('queda sin hora (el aviso sale a las 9)', nuevoAg.titulo === 'Ir al banco' && nuevoAg.hora === '' && /9:00 de ese día/.test(ultimo().text));
+
+console.log('\n=== AUDIO: UN GASTO SIGUE IGUAL ===');
+respuestaGemini = { tipo: 'gasto', transcripcion: 'dos mil quinientos de nafta', monto: 2500, descripcion: 'Nafta', categoria: 'Nafta' };
+const movAntes = hojaMov_().getLastRow(), agAntes2 = leerAgenda_().length;
+post(audio(920003));
+chequear('se carga como gasto', hojaMov_().getLastRow() === movAntes + 1 && leerAgenda_().length === agAntes2);
+chequear('con la confirmación de siempre (🎤 y botones de gasto)', /^🎤/.test(ultimo().text) && /del:/.test(cuerpoDe(ultimo())), ultimo().text.split('\n')[0]);
+
+console.log('\n=== AUDIO: EL MODELO SE ENREDA (caso real del 5/12) ===');
+const agAntes5 = leerAgenda_().length;
+respuestaGemini = { tipo: 'agenda', transcripcion: 'turno de dentista mañana 21 horas',
+  titulo: 'Turno de dentista A las 21 00hs de mañana sabado 2026-12-05 o domingo 2026-12-06 con fecha dudosa porque no aclara si es hoy a las 21 o mañana domingo',
+  fecha: '', hora: '', fechaDudosa: false };
+post(audio(920020));
+let enredo = leerAgenda_().slice(-1)[0];
+chequear('igual agenda, con el parser de respaldo sobre la transcripción', leerAgenda_().length === agAntes5 + 1 &&
+  enredo.fecha === manana() && enredo.hora === '21:00', JSON.stringify(enredo));
+chequear('y con un título limpio, no el razonamiento del modelo', enredo.titulo === 'Turno de dentista', enredo.titulo);
+respuestaGemini = { tipo: 'agenda', transcripcion: 'dentista el jueves a las diez', titulo: 'Dentista. La fecha es 2026-12-10 y no es dudosa porque dijo jueves y hoy es sabado',
+  fecha: proxJueves, hora: '10:00' };
+post(audio(920021));
+enredo = leerAgenda_().slice(-1)[0];
+chequear('si la fecha viene bien pero el título es un enredo, usa el título de las reglas', enredo.fecha === proxJueves && enredo.titulo === 'Dentista', enredo.titulo);
+respuestaGemini = { tipo: 'agenda', transcripcion: 'tengo que ir a ver a alguien', titulo: 'Fecha dudosa porque no dice cuándo', fecha: '', hora: '', fechaDudosa: true };
+const agAntes6 = leerAgenda_().length;
+post(audio(920022));
+chequear('si ni Gemini ni las reglas encuentran el día, pregunta', leerAgenda_().length === agAntes6 && /no me quedó claro qué día/.test(ultimo().text));
+chequear('y no repite el razonamiento del modelo como si fuera el título', !/Fecha dudosa porque/.test(ultimo().text));
+
+console.log('\n=== AUDIO: FECHA DUDOSA, PASADA, INEXISTENTE ===');
+const agAntes3 = leerAgenda_().length;
+respuestaGemini = { tipo: 'agenda', transcripcion: 'turno con el dentista a las diez', titulo: 'Turno con el dentista', fecha: '', hora: '10:00', fechaDudosa: true };
+post(audio(920004));
+chequear('no agenda a ciegas y pregunta qué día', leerAgenda_().length === agAntes3 && /no me quedó claro qué día/.test(ultimo().text) &&
+  /Entendí: «turno con el dentista a las diez»/.test(ultimo().text) && /Turno con el dentista/.test(ultimo().text), ultimo().text.replace(/\n/g, ' | '));
+respuestaGemini = { tipo: 'agenda', transcripcion: 'dentista el lunes', titulo: 'Dentista', fecha: sumarDias_(ahoraP().ymd, -3), hora: '' };
+post(audio(920005));
+chequear('una fecha que ya pasó tampoco se agenda', leerAgenda_().length === agAntes3 && /ya pasó/.test(ultimo().text));
+respuestaGemini = { tipo: 'agenda', transcripcion: 'dentista', titulo: 'Dentista', fecha: '2027-02-31', hora: '' };
+post(audio(920006));
+chequear('ni una fecha que no existe (31/02)', leerAgenda_().length === agAntes3 && /no me quedó claro qué día/.test(ultimo().text));
+
+console.log('\n=== AUDIO: NO SE ENTIENDE / GEMINI CAÍDO ===');
+respuestaGemini = { tipo: 'nada', transcripcion: 'ruido de fondo, hola, ¿me escuchás?' };
+post(audio(920007));
+chequear('cuenta qué escuchó y da un ejemplo de cada cosa',
+  /Entendí: «ruido de fondo/.test(ultimo().text) && /un gasto ni un turno/.test(ultimo().text) &&
+  /2500 de nafta/.test(ultimo().text) && /turno con el dentista/.test(ultimo().text) && !/No encontré el monto/.test(ultimo().text));
+respuestaGemini = { tipo: 'gasto', transcripcion: 'compré algo', descripcion: 'algo' };
+post(audio(920008));
+chequear('un gasto sin monto cae en el mismo mensaje', /un gasto ni un turno/.test(ultimo().text));
+respuestaGemini = 'caido';
+post(audio(920009));
+chequear('con Gemini caído lo dice así, sin "no encontré el monto"',
+  /No pude procesar el audio ahora/.test(ultimo().text) && !/No encontré el monto/.test(ultimo().text), ultimo().text);
+chequear('y no agenda ni carga nada', leerAgenda_().length === agAntes3);
+
+console.log('\n=== CAMBIAR: MENÚ ===');
+post(update(930000, 'turno ortopedista el viernes a las 9'));
+let ort = leerAgenda_().slice(-1)[0];
+const evOrtViejo = calendario.eventos.find(e => e.getId() === ort.evento);
+chequear('la confirmación de texto también trae ✏️ Cambiar', cuerpoDe(ultimo()).indexOf('agc:' + ort.id) >= 0);
+resetStats();
+post(callback(930001, 'agc:' + ort.id));
+let ed = stats.fetch.filter(f => /editMessageText/.test(f.url)).map(f => JSON.parse(f.payload)).slice(-1)[0];
+chequear('Cambiar ofrece Fecha / hora, Título y Dejar así',
+  ed && /agf:/.test(JSON.stringify(ed.reply_markup)) && /agt:/.test(JSON.stringify(ed.reply_markup)) && /agv:/.test(JSON.stringify(ed.reply_markup)));
+chequear('todavía no cambió nada', leerAgenda_().find(x => x.id === ort.id).fecha === ort.fecha);
+
+console.log('\n=== CAMBIAR: FECHA POR TEXTO ===');
+post(callback(930002, 'agf:' + ort.id));
+chequear('pide la fecha nueva', (stats.fetch.filter(f => /editMessageText/.test(f.url)).map(f => JSON.parse(f.payload)).slice(-1)[0].text || '').indexOf('Para cuándo') >= 0);
+const cantAgenda = leerAgenda_().length, cantMov = hojaMov_().getLastRow();
+resetStats();
+post(update(930003, 'el domingo a las 11'));
+let ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('mueve el MISMO evento (no crea otro)', leerAgenda_().length === cantAgenda && ort2.fecha !== ort.fecha && ort2.hora === '11:00', JSON.stringify([ort2.fecha, ort2.hora]));
+chequear('el día es domingo', diaSemanaDe_(ort2.fecha) === 0);
+chequear('conserva el título', ort2.titulo === ort.titulo);
+chequear('responde "Cambiado" con botones nuevos', /Cambiado/.test(ultimo().text) && cuerpoDe(ultimo()).indexOf('agx:' + ort.id) >= 0);
+chequear('Calendar: borra el evento viejo y crea uno nuevo a la hora nueva',
+  evOrtViejo.borrado === true && ort2.evento && ort2.evento !== ort.evento &&
+  calendario.eventos.find(e => e.getId() === ort2.evento).ini.getTime() === Date.parse(ort2.fecha + 'T11:00:00-03:00'));
+chequear('no queda más de un evento vivo para este turno',
+  calendario.eventos.filter(e => !e.borrado && e.titulo === ort.titulo).length === 1);
+chequear('no se cargó ningún gasto', hojaMov_().getLastRow() === cantMov);
+
+console.log('\n=== CAMBIAR: SOLO LA HORA, SOLO EL DÍA ===');
+post(callback(930004, 'agf:' + ort.id));
+post(update(930005, 'a las 15'));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('"a las 15" cambia la hora y conserva el día', ort2.hora === '15:00' && diaSemanaDe_(ort2.fecha) === 0, JSON.stringify([ort2.fecha, ort2.hora]));
+post(callback(930006, 'agf:' + ort.id));
+post(update(930007, 'mañana'));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('"mañana" cambia el día y conserva la hora', ort2.fecha === manana() && ort2.hora === '15:00', JSON.stringify([ort2.fecha, ort2.hora]));
+
+console.log('\n=== CAMBIAR: EL AVISO VUELVE A SALIR ===');
+const hAg = ss_().getSheetByName(HOJA_AGENDA);
+hAg.getRange(ort2.fila, COLA.AVISADO).setValue('si');
+post(callback(930008, 'agf:' + ort.id));
+post(update(930009, 'pasado mañana a las 10'));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('al cambiar la fecha, el "ya avisé" se borra', ort2.avisado === '');
+resetStats();
+chequear('y a 1 hora del nuevo horario avisa', revisarAgenda_(new Date(inicioMsDeAgenda_(ort2) - 59 * 60000)) === 1 && /Turno ortopedista/.test(ultimo().text));
+
+console.log('\n=== CAMBIAR: TÍTULO ===');
+post(callback(930010, 'agt:' + ort.id));
+post(update(930011, 'turno traumatólogo'));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('cambia el título y conserva fecha y hora', ort2.titulo === 'Turno traumatólogo' && ort2.hora === '10:00');
+chequear('el evento de Calendar tiene el título nuevo',
+  calendario.eventos.find(e => e.getId() === ort2.evento).titulo === 'Turno traumatólogo');
+
+console.log('\n=== CAMBIAR: POR AUDIO ===');
+post(callback(930012, 'agf:' + ort.id));
+const jueves = proxJueves;
+respuestaGemini = { transcripcion: 'pasalo para el jueves a las cuatro de la tarde', entendido: true, fecha: jueves, hora: '16:00' };
+llamadasGemini = 0;
+post(audio(930013));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('mueve a lo que dijo', ort2.fecha === jueves && ort2.hora === '16:00', JSON.stringify([ort2.fecha, ort2.hora]));
+chequear('con UNA llamada y mostrando lo que entendió', llamadasGemini === 1 && /Entendí: «pasalo para el jueves/.test(ultimo().text));
+post(callback(930014, 'agf:' + ort.id));
+respuestaGemini = { transcripcion: 'a las cinco', entendido: true, fecha: '', hora: '17:00' };
+post(audio(930015));
+ort2 = leerAgenda_().find(x => x.id === ort.id);
+chequear('un audio con solo la hora conserva el día', ort2.fecha === jueves && ort2.hora === '17:00');
+
+console.log('\n=== CAMBIAR: NUNCA SE PIERDE UN GASTO ===');
+post(callback(930016, 'agf:' + ort.id));
+const mv0 = hojaMov_().getLastRow(), fechaAntes = leerAgenda_().find(x => x.id === ort.id).fecha;
+post(update(930017, '2500 nafta'));
+chequear('un gasto escrito después de Cambiar se carga igual', hojaMov_().getLastRow() === mv0 + 1);
+chequear('y el turno no se tocó', leerAgenda_().find(x => x.id === ort.id).fecha === fechaAntes);
+post(update(930018, 'otro gasto 1800 verdulería'));
+chequear('el pendiente se limpió: el siguiente mensaje es normal', hojaMov_().getLastRow() === mv0 + 2);
+post(callback(930019, 'agf:' + ort.id));
+respuestaGemini = { transcripcion: 'cuatro mil de nafta', entendido: false, fecha: '', hora: '' };
+const agAntes4 = leerAgenda_().length;
+post(audio(930020));
+chequear('un audio que habla de otra cosa no cambia el turno', leerAgenda_().find(x => x.id === ort.id).fecha === fechaAntes && leerAgenda_().length === agAntes4);
+post(callback(930021, 'agf:' + ort.id));
+post(update(930022, '/agenda'));
+post(update(930023, 'a las 8'));
+chequear('un comando cancela el pendiente: ese "a las 8" ya no cambia nada', leerAgenda_().find(x => x.id === ort.id).hora === '17:00');
+
+console.log('\n=== CAMBIAR: DEJAR ASÍ, FECHA PASADA, CANCELADO ===');
+post(callback(930024, 'agf:' + ort.id));
+post(callback(930025, 'agv:' + ort.id));
+post(update(930026, 'mañana a las 7'));
+chequear('"Dejar así" cancela el cambio', leerAgenda_().find(x => x.id === ort.id).hora === '17:00');
+post(callback(930027, 'agf:' + ort.id));
+post(update(930028, 'ayer a las 10'));
+chequear('una fecha pasada se rechaza y no cambia nada', /ya pasó/.test(ultimo().text) && leerAgenda_().find(x => x.id === ort.id).hora === '17:00');
+post(callback(930029, 'agx:' + ort.id));
+post(callback(930030, 'agc:' + ort.id));
+chequear('Cambiar en un evento ya cancelado no rompe nada', true);
+post(callback(930031, 'agf:noexiste'));
+chequear('ni en uno que no existe', true);
+
+console.log('\n=== CAMBIAR: CALENDAR CAÍDO ===');
+post(update(930032, 'turno oculista mañana a las 12'));
+const ocu = leerAgenda_().slice(-1)[0];
+post(callback(930033, 'agf:' + ocu.id));
+const calOrig = CalendarApp.getCalendarById;
+CalendarApp.getCalendarById = () => { throw new Error('Authorization is required'); };
+resetStats();
+let exploto2 = false;
+try { post(update(930034, 'pasado mañana a las 12')); } catch (e) { exploto2 = true; }
+CalendarApp.getCalendarById = calOrig;
+chequear('no se rompe', !exploto2);
+chequear('igual se cambia en la hoja y se avisa lo de Calendar',
+  leerAgenda_().find(x => x.id === ocu.id).fecha === sumarDias_(ahoraP().ymd, 2) && mensajes().some(m => /No pude actualizar el evento/.test(m.text)));
+
+console.log('\n=== CAMBIAR NO LEE LA HOJA DE MOVIMIENTOS ===');
+post(callback(930035, 'agf:' + ocu.id));
+resetStats();
+post(update(930036, 'mañana a las 18'));
+chequear('cambiar no escanea movimientos', stats.celdas < 500, stats.celdas + ' celdas');
+
+UrlFetchApp.fetch = fetchOriginal;
 
 console.log('\n=== SI LA AGENDA FALLA, EL BOT NO QUEDA MUDO ===');
 const detectarOriginal = detectarAgenda_;
